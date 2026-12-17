@@ -2,6 +2,9 @@
   "meta": {
     "homeTitle": "Chicken LessFille Solo — Menu & Ordering",
     "cartTitle": "Order Cart — Chicken LessFille Solo",
+    "historyTitle": "Order History — Chicken LessFille Solo",
+    "profileTitle": "Customer Profile — Chicken LessFille Solo",
+    "catalogTitle": "Menu Catalog — Chicken LessFille Solo",
     "description": "Solo's signature boneless fried chicken with premium sauces and student-friendly packages."
   },
   "lang": {
@@ -25,7 +28,11 @@
     "branches": "Branches",
     "contact": "Contact",
     "cart": "Cart",
-    "backToMenu": "Back to Menu"
+    "backToMenu": "Back to Menu",
+    "history": "History",
+    "historyFull": "Order History",
+    "profile": "My Profile",
+    "admin": "Admin Panel"
   },
   "shell": {
     "subtitle": "Astryx Ordering",
@@ -69,7 +76,9 @@
     "resetFilter": "Show all menu items",
     "itemCount": "{count} items",
     "loading": "Loading menu from data source...",
-    "error": "Failed to load menu data. Please check the source files."
+    "error": "Failed to load menu data. Please check the source files.",
+    "outOfStock": "Out of Stock",
+    "stockLeft": "{count} left"
   },
   "business": {
     "sectionEyebrow": "About Us",
@@ -145,7 +154,48 @@
     "waItems": "Items",
     "waItemNote": "Note",
     "waTotal": "Total",
-    "waGeneralNote": "Additional Notes"
+    "waGeneralNote": "Additional Notes",
+    "emailLabel": "Customer Email (for History & Profile)",
+    "emailPlaceholder": "name@email.com (optional)",
+    "saveOrderOnly": "Record Order Only",
+    "orderRecorded": "Order recorded ({id}). ",
+    "viewHistory": "View History →",
+    "orderBlocked": "Sorry, this account is currently blocked by admin.",
+    "orderFailed": "Could not log order to database, but WhatsApp checkout still works."
+  },
+  "maintenance": {
+    "banner": "The site is currently under maintenance. Thank you for your patience."
+  },
+  "user": {
+    "portalBadge": "Customer Portal",
+    "historyEyebrow": "My Transactions",
+    "historyTitle": "Order History",
+    "historySubtitle": "Track orders you have placed at Chicken LessFille Solo.",
+    "filterEmailLabel": "Filter by Email",
+    "filterEmailPlaceholder": "Enter the email used at checkout",
+    "filterBtn": "Filter",
+    "showAllBtn": "All Orders",
+    "historyEmpty": "No matching order history found.",
+    "colId": "ID",
+    "colDate": "Date",
+    "colDesc": "Order Details",
+    "colBranch": "Branch",
+    "colTotal": "Total",
+    "colStatus": "Status",
+    "profileEyebrow": "Customer Profile",
+    "profileTitle": "My Profile",
+    "profileSubtitle": "Save your name, email, WhatsApp number, address, and preferred branch for faster checkout.",
+    "profileName": "Full Name",
+    "profileEmail": "Email Address",
+    "profilePhone": "WhatsApp / Phone Number",
+    "profileAddress": "Delivery Address",
+    "profileBranch": "Preferred Branch",
+    "profileSaveBtn": "Save Profile",
+    "profileSaved": "Profile saved and synced!",
+    "profileValidation": "Name and email are required to sync profile.",
+    "profileBlocked": "This profile is currently blocked by admin.",
+    "openHistoryLink": "Open Order History",
+    "redirecting": "Redirecting..."
   },
   "footer": {
     "rights": "Business info and menu are loaded directly from official data files."

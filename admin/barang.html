@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Manajemen Barang — Admin Chicken LessFille Solo</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2316587B%27/%3E%3Ctext x=%2716%27 y=%2721%27 text-anchor=%27middle%27 font-family=%27sans-serif%27 font-size=%2714%27 font-weight=%27800%27 fill=%27white%27%3ELF%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="../assets/css/base.css" />
+    <link rel="stylesheet" href="../assets/css/layout.css" />
+    <link rel="stylesheet" href="../assets/css/components.css" />
+  </head>
+  <body>
+    <div class="admin-shell">
+      <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+      <aside id="admin-sidebar" class="admin-sidebar"></aside>
+
+      <div class="admin-main-wrap">
+        <header id="admin-topbar" class="admin-topbar"></header>
+        <div id="admin-maint-banner" class="maintenance-bar" hidden></div>
+
+        <main class="admin-content">
+          <div class="card">
+            <div class="toolbar">
+              <div class="toolbar-group" style="flex:1;min-width:240px;">
+                <input
+                  id="search-barang"
+                  type="search"
+                  class="form-control"
+                  style="max-width:260px;"
+                  placeholder="Cari nama / kode menu..."
+                />
+                <select id="filter-category" class="form-control" style="max-width:200px;">
+                  <option value="">Semua Kategori</option>
+                </select>
+                <select id="filter-status" class="form-control" style="max-width:150px;">
+                  <option value="">Semua Status</option>
+                  <option value="Aktif">Aktif</option>
+                  <option value="Nonaktif">Nonaktif</option>
+                </select>
+              </div>
+
+              <div class="toolbar-group">
+                <label class="btn btn-ghost btn-sm" style="cursor:pointer;">
+                  Import CSV
+                  <input id="import-csv-input" type="file" accept=".csv" hidden />
+                </label>
+                <button type="button" id="export-csv-btn" class="btn btn-ghost btn-sm">Export CSV</button>
+                <button type="button" id="add-barang-btn" class="btn btn-primary btn-sm">+ Tambah Barang</button>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Kode</th>
+                    <th>Nama Menu / Barang</th>
+                    <th>Kategori</th>
+                    <th>Varian</th>
+                    <th>Harga</th>
+                    <th>Stok</th>
+                    <th>Status</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="barang-tbody">
+                  <tr><td colspan="9"><div class="skeleton"></div></td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div id="barang-pagination" class="pagination"></div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <!-- Modal Form Barang -->
+    <div id="barang-modal-backdrop" class="modal-backdrop">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="barang-modal-title">
+        <div class="modal-header">
+          <h2 id="barang-modal-title" class="card-title">Tambah Barang</h2>
+          <button type="button" id="close-barang-modal" class="btn btn-ghost btn-sm">×</button>
+        </div>
+        <form id="barang-form">
+          <input id="barang-id" type="hidden" />
+          <div class="form-row">
+            <div class="form-group">
+              <label for="barang-code" class="form-label">Kode Menu</label>
+              <input id="barang-code" type="text" class="form-control" placeholder="0049" required />
+            </div>
+            <div class="form-group">
+              <label for="barang-category" class="form-label">Kategori</label>
+              <select id="barang-category" class="form-control" required>
+                <option value="CHICKEN BURGER BY LESSFILLE">CHICKEN BURGER BY LESSFILLE</option>
+                <option value="LESSFILLE EKONOMIS">LESSFILLE EKONOMIS</option>
+                <option value="LESSFILLE REGULER">LESSFILLE REGULER</option>
+                <option value="LESSFILLE ALACARTE">LESSFILLE ALACARTE</option>
+                <option value="LESSFILLE ADD-ON">LESSFILLE ADD-ON</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="barang-name" class="form-label">Nama Barang / Menu</label>
+            <input id="barang-name" type="text" class="form-control" required />
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="barang-variant" class="form-label">Varian</label>
+              <input id="barang-variant" type="text" class="form-control" value="Regular" />
+            </div>
+            <div class="form-group">
+              <label for="barang-price" class="form-label">Harga (Rp)</label>
+              <input id="barang-price" type="number" min="0" class="form-control" required />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="barang-stock" class="form-label">Stok</label>
+              <input id="barang-stock" type="number" min="0" class="form-control" value="50" required />
+            </div>
+            <div class="form-group">
+              <label for="barang-status" class="form-label">Status</label>
+              <select id="barang-status" class="form-control">
+                <option value="Aktif">Aktif</option>
+                <option value="Nonaktif">Nonaktif</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="modal-footer">
+            <button type="button" id="cancel-barang-modal" class="btn btn-ghost">Batal</button>
+            <button type="submit" class="btn btn-primary">Simpan</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script type="module" src="../assets/js/barang.js"></script>
+  </body>
+</html>

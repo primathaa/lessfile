@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Manajemen Jam &amp; Shift — Admin Chicken LessFille Solo</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2316587B%27/%3E%3Ctext x=%2716%27 y=%2721%27 text-anchor=%27middle%27 font-family=%27sans-serif%27 font-size=%2714%27 font-weight=%27800%27 fill=%27white%27%3ELF%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="../vendor/flatpickr.min.css" />
+    <link rel="stylesheet" href="../assets/css/base.css" />
+    <link rel="stylesheet" href="../assets/css/layout.css" />
+    <link rel="stylesheet" href="../assets/css/components.css" />
+    <script src="../vendor/flatpickr.min.js" defer></script>
+  </head>
+  <body>
+    <div class="admin-shell">
+      <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+      <aside id="admin-sidebar" class="admin-sidebar"></aside>
+
+      <div class="admin-main-wrap">
+        <header id="admin-topbar" class="admin-topbar"></header>
+        <div id="admin-maint-banner" class="maintenance-bar" hidden></div>
+
+        <main class="admin-content">
+          <section class="grid-12">
+            <!-- Mini Calendar (1 Month) -->
+            <div class="card col-4">
+              <div class="card-header">
+                <h2 id="mini-cal-month" class="card-title">Kalender Shift</h2>
+                <div class="flex gap-2">
+                  <button type="button" id="cal-prev" class="btn btn-ghost btn-sm">&larr;</button>
+                  <button type="button" id="cal-next" class="btn btn-ghost btn-sm">&rarr;</button>
+                </div>
+              </div>
+              <div id="mini-cal-grid" class="mini-cal-grid"></div>
+              <div class="mt-3 flex justify-between items-center">
+                <span id="cal-filter-label" class="text-muted" style="font-size:0.78rem;">Semua tanggal</span>
+                <button type="button" id="cal-clear-filter" class="btn btn-ghost btn-sm">Reset</button>
+              </div>
+            </div>
+
+            <!-- Shift Table -->
+            <div class="card col-8">
+              <div class="toolbar">
+                <div class="toolbar-group" style="flex:1;">
+                  <input id="shift-date-filter" type="text" class="form-control" style="max-width:170px;" placeholder="Filter tanggal..." />
+                  <select id="shift-branch-filter" class="form-control" style="max-width:210px;">
+                    <option value="">Semua Cabang</option>
+                    <option value="LessFille 1 – Colomadu">LessFille 1 – Colomadu</option>
+                    <option value="LessFille 2 – Kartasura">LessFille 2 – Kartasura</option>
+                    <option value="LessFille 3 – Baturan">LessFille 3 – Baturan</option>
+                  </select>
+                </div>
+                <button type="button" id="add-shift-btn" class="btn btn-primary btn-sm">+ Tambah Shift</button>
+              </div>
+
+              <div class="table-wrap">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th>Tanggal</th>
+                      <th>Shift</th>
+                      <th>Jam</th>
+                      <th>Durasi</th>
+                      <th>Staff On-Duty</th>
+                      <th>Cabang</th>
+                      <th>Status</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody id="shift-tbody">
+                    <tr><td colspan="8"><div class="skeleton"></div></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <!-- Modal Shift -->
+    <div id="shift-modal-backdrop" class="modal-backdrop">
+      <div class="modal" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h2 id="shift-modal-title" class="card-title">Tambah Jadwal Shift</h2>
+          <button type="button" id="close-shift-modal" class="btn btn-ghost btn-sm">×</button>
+        </div>
+        <form id="shift-form">
+          <input id="shift-id" type="hidden" />
+          <div class="form-row">
+            <div class="form-group">
+              <label for="shift-date" class="form-label">Tanggal</label>
+              <input id="shift-date" type="text" class="form-control" required />
+            </div>
+            <div class="form-group">
+              <label for="shift-name" class="form-label">Shift</label>
+              <select id="shift-name" class="form-control">
+                <option value="Pagi">Pagi</option>
+                <option value="Siang">Siang</option>
+                <option value="Malam">Malam</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="shift-start" class="form-label">Jam Mulai</label>
+              <input id="shift-start" type="time" class="form-control" value="09:00" required />
+            </div>
+            <div class="form-group">
+              <label for="shift-end" class="form-label">Jam Selesai</label>
+              <input id="shift-end" type="time" class="form-control" value="15:00" required />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="shift-duration" class="form-label">Durasi (Jam)</label>
+              <input id="shift-duration" type="number" min="1" max="24" class="form-control" value="6" required />
+            </div>
+            <div class="form-group">
+              <label for="shift-branch" class="form-label">Cabang</label>
+              <select id="shift-branch" class="form-control">
+                <option value="LessFille 1 – Colomadu">LessFille 1 – Colomadu</option>
+                <option value="LessFille 2 – Kartasura">LessFille 2 – Kartasura</option>
+                <option value="LessFille 3 – Baturan">LessFille 3 – Baturan</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="shift-staff" class="form-label">Staff On-Duty</label>
+            <input id="shift-staff" type="text" class="form-control" placeholder="mis. Andi & Rina" required />
+          </div>
+
+          <div class="modal-footer">
+            <button type="button" id="cancel-shift-modal" class="btn btn-ghost">Batal</button>
+            <button type="submit" class="btn btn-primary">Simpan Shift</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script type="module" src="../assets/js/jam.js"></script>
+  </body>
+</html>

@@ -1,4 +1,5 @@
 import { CartStore } from "./cart-store.js";
+import { getSavedUserProfile, mountMaintenanceBanner, recordCustomerOrder } from "./customer-bridge.js";
 import { bindMenuImage, loadSiteData } from "./data-loader.js";
 import { I18n } from "./i18n.js";
 
@@ -78,6 +79,7 @@ function renderCartItems() {
   const container = document.getElementById("cart-items-container");
   const clearBtn = document.getElementById("clear-cart-btn");
   const submitBtn = document.getElementById("whatsapp-submit-btn");
+  const recordOnlyBtn = document.getElementById("record-only-btn");
   const copyBtn = document.getElementById("copy-summary-btn");
 
   const items = cart.getItems();
@@ -91,6 +93,7 @@ function renderCartItems() {
   if (items.length === 0) {
     if (clearBtn) clearBtn.hidden = true;
     if (submitBtn) submitBtn.disabled = true;
+    if (recordOnlyBtn) recordOnlyBtn.disabled = true;
     if (copyBtn) copyBtn.disabled = true;
 
     const empty = el("div", "flex flex-col items-center py-9 px-4 text-center");
@@ -105,6 +108,7 @@ function renderCartItems() {
 
   if (clearBtn) clearBtn.hidden = false;
   if (submitBtn) submitBtn.disabled = false;
+  if (recordOnlyBtn) recordOnlyBtn.disabled = false;
   if (copyBtn) copyBtn.disabled = false;
 
   const list = el("div", "divide-y divide-border-subtle");
@@ -180,9 +184,10 @@ function renderCartItems() {
   container.appendChild(list);
 }
 
-function buildOrderMessage() {
+function getValidatedOrderPayload() {
   const branchVal = document.getElementById("branch-select").value.trim();
   const customerName = document.getElementById("customer-name").value.trim();
+  const customerEmail = document.getElementById("customer-email")?.value.trim() || "";
   const orderTypeKey = document.querySelector('input[name="orderType"]:checked')?.value || "takeAway";
   const paymentKey =
     document.querySelector('input[name="paymentMethod"]:checked')?.value || "paymentCash";
@@ -235,7 +240,61 @@ function buildOrderMessage() {
   if (generalNotes) {
     lines.push(`${i18n.t("cart.waGeneralNote")}: ${generalNotes}`);
   }
-  return lines.join("\n");
+
+  return {
+    branchVal,
+    customerName,
+    customerEmail,
+    orderTypeKey,
+    paymentKey,
+    generalNotes,
+    items,
+    subtotal,
+    waText: lines.join("\n"),
+  };
+}
+
+function buildOrderMessage() {
+  const payload = getValidatedOrderPayload();
+  return payload ? payload.waText : null;
+}
+
+function renderOrderSuccessFeedback(txId, waUrl) {
+  const box = document.getElementById("form-feedback");
+  if (!box) return;
+  box.hidden = false;
+  box.className =
+    "rounded-[var(--radius-element)] border border-success/40 bg-[var(--color-success-muted)] px-3 py-2.5 text-xs font-semibold text-success";
+  box.innerHTML = "";
+  box.appendChild(document.createTextNode(i18n.t("cart.orderRecorded", { id: txId || "OK" })));
+
+  const histLink = el("a", "underline font-extrabold", i18n.t("cart.viewHistory"));
+  histLink.href = "../user/riwayat.html";
+  box.appendChild(histLink);
+
+  if (waUrl) {
+    box.appendChild(document.createTextNode(" · "));
+    const waLink = el("a", "underline font-bold", i18n.t("contact.chatWa"));
+    waLink.href = waUrl;
+    waLink.target = "_blank";
+    waLink.rel = "noopener noreferrer";
+    box.appendChild(waLink);
+  }
+}
+
+function prefillCartProfile() {
+  const saved = getSavedUserProfile();
+  const branchEl = document.getElementById("branch-select");
+  const nameEl = document.getElementById("customer-name");
+  const emailEl = document.getElementById("customer-email");
+
+  if (branchEl && !branchEl.value && saved.branch) {
+    const exists = Array.from(branchEl.options).some((opt) => opt.value === saved.branch);
+    if (exists) branchEl.value = saved.branch;
+    updateBranchAddressPreview();
+  }
+  if (nameEl && !nameEl.value && saved.name) nameEl.value = saved.name;
+  if (emailEl && !emailEl.value && saved.email) emailEl.value = saved.email;
 }
 
 function renderBrand() {
@@ -267,13 +326,51 @@ async function boot() {
     setFeedback("", "");
   });
 
-  document.getElementById("checkout-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const message = buildOrderMessage();
-    if (!message || !state.data) return;
+  async function submitOrder({ openWhatsApp }) {
+    const payload = getValidatedOrderPayload();
+    if (!payload || !state.data) return;
+
     const waNumber = normalizeWaNumber(state.data.business.contact.whatsapp);
-    const url = `https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`;
-    window.open(url, "_blank", "noopener,noreferrer");
+    const waUrl = `https://wa.me/${waNumber}?text=${encodeURIComponent(payload.waText)}`;
+
+    try {
+      const rec = await recordCustomerOrder({
+        customerName: payload.customerName,
+        customerEmail: payload.customerEmail,
+        branch: payload.branchVal,
+        orderType: payload.orderTypeKey,
+        paymentMethod: payload.paymentKey,
+        generalNotes: payload.generalNotes,
+        items: payload.items,
+        subtotal: payload.subtotal,
+      });
+
+      if (!rec.ok && rec.blocked) {
+        setFeedback(i18n.t("cart.orderBlocked"), "error");
+        return;
+      }
+
+      cart.clear();
+      renderOrderSuccessFeedback(rec.transaction?.id, waUrl);
+      if (openWhatsApp) {
+        window.open(waUrl, "_blank", "noopener,noreferrer");
+      }
+    } catch (err) {
+      console.error(err);
+      setFeedback(i18n.t("cart.orderFailed"), "error");
+      if (openWhatsApp) {
+        window.open(waUrl, "_blank", "noopener,noreferrer");
+      }
+    }
+  }
+
+  document.getElementById("checkout-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    await submitOrder({ openWhatsApp: true });
+  });
+
+  document.getElementById("record-only-btn")?.addEventListener("click", async () => {
+    await submitOrder({ openWhatsApp: false });
   });
 
   document.getElementById("copy-summary-btn").addEventListener("click", async () => {
@@ -287,12 +384,17 @@ async function boot() {
     }
   });
 
-  i18n.onChange(() => renderAll());
+  i18n.onChange(() => {
+    renderAll();
+    mountMaintenanceBanner(i18n);
+  });
   cart.subscribe(() => renderCartItems());
 
   try {
     state.data = await loadSiteData(BASE_PATH);
     renderAll();
+    prefillCartProfile();
+    mountMaintenanceBanner(i18n);
   } catch (err) {
     console.error(err);
     renderCartItems();

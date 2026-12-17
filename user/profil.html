@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#FF2C2C" />
+    <title>Profil Pelanggan — Chicken LessFille Solo</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%23FF2C2C%27/%3E%3Ctext x=%2716%27 y=%2721%27 text-anchor=%27middle%27 font-family=%27sans-serif%27 font-size=%2714%27 font-weight=%27800%27 fill=%27white%27%3ELF%3C/text%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="../css/style.css" />
+  </head>
+  <body class="bg-bg-body text-text-primary antialiased">
+    <header class="sticky top-0 z-40 border-b border-border-default bg-bg-surface/95 backdrop-blur-md">
+      <div class="mx-auto flex max-w-[1140px] items-center justify-between gap-2 px-3.5 py-2 sm:px-5 md:min-h-[64px] lg:px-6">
+        <div class="flex min-w-0 items-center gap-2.5">
+          <a href="../#menu" class="flex min-w-0 items-center gap-2">
+            <span
+              class="inline-flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-[6px] sm:rounded-[var(--radius-element)] bg-accent text-[11px] sm:text-xs font-extrabold text-on-accent"
+              aria-hidden="true"
+              >LF</span
+            >
+            <div class="min-w-0">
+              <div id="brand-name-header" class="truncate text-xs sm:text-base font-extrabold text-text-primary">
+                Chicken LessFille Solo
+              </div>
+              <div class="text-[10px] sm:text-[11px] font-medium text-text-secondary" data-i18n="user.portalBadge">
+                Portal Pelanggan
+              </div>
+            </div>
+          </a>
+
+          <a href="../#menu" class="ax-btn ax-btn-outline hidden sm:inline-flex shrink-0 text-xs">
+            <span aria-hidden="true">&larr;</span>
+            <span data-i18n="nav.backToMenu">Kembali ke Menu</span>
+          </a>
+          <a href="./riwayat.html" class="ax-btn ax-btn-ghost hidden md:inline-flex shrink-0 text-xs" data-i18n="nav.historyFull">
+            Riwayat Pesanan
+          </a>
+          <a href="../cart/" class="ax-btn ax-btn-ghost hidden md:inline-flex shrink-0 text-xs" data-i18n="nav.cart">
+            Keranjang
+          </a>
+        </div>
+
+        <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div id="lang-toggle" class="ax-segmented"></div>
+          <button
+            type="button"
+            data-theme-toggle
+            data-theme-compact
+            class="ax-btn ax-btn-muted min-h-[32px] px-2.5 py-1 text-[11px] font-extrabold lg:hidden"
+          >
+            <span data-theme-label>Light</span>
+          </button>
+          <button
+            type="button"
+            data-theme-toggle
+            class="ax-btn ax-btn-outline hidden lg:inline-flex shrink-0 text-xs"
+          >
+            <span data-theme-label>Light Mode</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="mx-auto max-w-[840px] px-3.5 py-6 sm:px-5 sm:py-8 lg:px-6 pb-24">
+      <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p class="ax-caption text-text-accent mb-1" data-i18n="user.profileEyebrow">Data Pelanggan</p>
+          <h1 class="ax-heading-1 text-text-primary" data-i18n="user.profileTitle">Profil Saya</h1>
+          <p class="mt-1 text-xs sm:text-sm text-text-secondary max-w-[60ch]" data-i18n="user.profileSubtitle"></p>
+        </div>
+        <a href="./riwayat.html" class="ax-btn ax-btn-outline text-xs" data-i18n="user.openHistoryLink">Buka Riwayat Pesanan</a>
+      </div>
+
+      <section class="ax-card-padded">
+        <form id="profile-form" class="space-y-4" novalidate>
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div class="space-y-1.5">
+              <label for="profile-name" class="block text-xs font-extrabold text-text-primary" data-i18n="user.profileName"></label>
+              <input id="profile-name" type="text" class="ax-input" autocomplete="name" required />
+            </div>
+
+            <div class="space-y-1.5">
+              <label for="profile-email" class="block text-xs font-extrabold text-text-primary" data-i18n="user.profileEmail"></label>
+              <input id="profile-email" type="email" class="ax-input" autocomplete="email" required />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div class="space-y-1.5">
+              <label for="profile-phone" class="block text-xs font-extrabold text-text-primary" data-i18n="user.profilePhone"></label>
+              <input id="profile-phone" type="tel" class="ax-input" autocomplete="tel" placeholder="08..." />
+            </div>
+
+            <div class="space-y-1.5">
+              <label for="profile-branch" class="block text-xs font-extrabold text-text-primary" data-i18n="user.profileBranch"></label>
+              <select id="profile-branch" class="ax-select"></select>
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <label for="profile-address" class="block text-xs font-extrabold text-text-primary" data-i18n="user.profileAddress"></label>
+            <textarea id="profile-address" rows="3" class="ax-textarea" autocomplete="street-address"></textarea>
+          </div>
+
+          <p id="profile-feedback" class="rounded-[var(--radius-element)] border px-3 py-2.5 text-xs font-semibold" hidden></p>
+
+          <div class="flex flex-wrap items-center gap-3 pt-1">
+            <button type="submit" class="ax-btn-lg ax-btn-primary px-6" data-i18n="user.profileSaveBtn">Simpan Profil</button>
+            <a href="./riwayat.html" class="ax-btn ax-btn-outline px-4" data-i18n="user.openHistoryLink">Buka Riwayat Pesanan</a>
+          </div>
+        </form>
+      </section>
+    </main>
+
+    <footer class="mt-8 border-t border-border-default bg-bg-surface pt-6 pb-24 lg:pb-6">
+      <div class="mx-auto max-w-[1140px] px-3.5 sm:px-5 lg:px-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between text-xs text-text-secondary">
+        <div class="flex flex-col gap-1">
+          <strong id="brand-name-footer" class="text-text-primary">Chicken LessFille Solo</strong>
+          <span data-i18n="footer.rights"></span>
+        </div>
+        <nav class="flex flex-wrap items-center gap-3 font-semibold" aria-label="Portal links">
+          <a href="../#menu" class="hover:text-text-accent transition-colors" data-i18n="nav.menu">Menu</a>
+          <span aria-hidden="true">·</span>
+          <a href="../cart/" class="hover:text-text-accent transition-colors" data-i18n="nav.cart">Keranjang</a>
+          <span aria-hidden="true">·</span>
+          <a href="./riwayat.html" class="hover:text-text-accent transition-colors" data-i18n="nav.historyFull">Riwayat Pesanan</a>
+          <span aria-hidden="true">·</span>
+          <a href="../admin/" class="hover:text-text-accent transition-colors" data-i18n="nav.admin">Admin Panel</a>
+        </nav>
+      </div>
+    </footer>
+
+    <div class="ax-bnav-wrap" role="navigation" aria-label="Mobile bottom navigation">
+      <nav class="ax-bnav">
+        <a href="../#menu" class="ax-bnav-item">
+          <span class="ax-bnav-icon" aria-hidden="true">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 11h18M5 11V7a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v4M4 15h16a1 1 0 0 1 0 2H4a1 1 0 0 1 0-2Zm2 4h12" />
+            </svg>
+          </span>
+          <span class="ax-bnav-label" data-i18n="nav.menu">Menu</span>
+        </a>
+        <a href="./riwayat.html" class="ax-bnav-item">
+          <span class="ax-bnav-icon" aria-hidden="true">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 3v5h5" />
+              <path d="M3.05 13A9 9 0 1 0 6 5.3L3 8" />
+              <path d="M12 7v5l4 2" />
+            </svg>
+          </span>
+          <span class="ax-bnav-label" data-i18n="nav.history">Riwayat</span>
+        </a>
+        <a href="../cart/" class="ax-bnav-item">
+          <span class="ax-bnav-icon" aria-hidden="true">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="9" cy="21" r="1" />
+              <circle cx="20" cy="21" r="1" />
+              <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
+            </svg>
+          </span>
+          <span class="ax-bnav-label" data-i18n="nav.cart">Keranjang</span>
+        </a>
+        <a href="../#branches" class="ax-bnav-item">
+          <span class="ax-bnav-icon" aria-hidden="true">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+              <circle cx="12" cy="10" r="3" />
+            </svg>
+          </span>
+          <span class="ax-bnav-label" data-i18n="nav.branches">Cabang</span>
+        </a>
+        <a href="./profil.html" class="ax-bnav-item is-active" aria-current="page">
+          <span class="ax-bnav-icon" aria-hidden="true">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+              <circle cx="12" cy="7" r="4" />
+            </svg>
+          </span>
+          <span class="ax-bnav-label" data-i18n="nav.about">Profil</span>
+        </a>
+      </nav>
+    </div>
+
+    <script type="module" src="../js/user-profil.js"></script>
+  </body>
+</html>

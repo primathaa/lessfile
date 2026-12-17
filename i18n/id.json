@@ -2,6 +2,9 @@
   "meta": {
     "homeTitle": "Chicken LessFille Solo — Menu & Pemesanan",
     "cartTitle": "Keranjang Pesanan — Chicken LessFille Solo",
+    "historyTitle": "Riwayat Pesanan — Chicken LessFille Solo",
+    "profileTitle": "Profil Pelanggan — Chicken LessFille Solo",
+    "catalogTitle": "Katalog Menu — Chicken LessFille Solo",
     "description": "Ayam goreng boneless khas Solo dengan saus premium dan paket ramah mahasiswa."
   },
   "lang": {
@@ -25,7 +28,11 @@
     "branches": "Cabang",
     "contact": "Kontak",
     "cart": "Keranjang",
-    "backToMenu": "Kembali ke Menu"
+    "backToMenu": "Kembali ke Menu",
+    "history": "Riwayat",
+    "historyFull": "Riwayat Pesanan",
+    "profile": "Profil Saya",
+    "admin": "Admin Panel"
   },
   "shell": {
     "subtitle": "Astryx Ordering",
@@ -69,7 +76,9 @@
     "resetFilter": "Tampilkan semua menu",
     "itemCount": "{count} menu",
     "loading": "Memuat menu dari sumber data...",
-    "error": "Gagal memuat data menu. Pastikan berkas sumber tersedia."
+    "error": "Gagal memuat data menu. Pastikan berkas sumber tersedia.",
+    "outOfStock": "Stok Habis",
+    "stockLeft": "Sisa {count}"
   },
   "business": {
     "sectionEyebrow": "Tentang Kami",
@@ -145,7 +154,48 @@
     "waItems": "Pesanan",
     "waItemNote": "Catatan",
     "waTotal": "Total",
-    "waGeneralNote": "Catatan Tambahan"
+    "waGeneralNote": "Catatan Tambahan",
+    "emailLabel": "Email Pemesan (untuk Riwayat & Profil)",
+    "emailPlaceholder": "nama@email.com (opsional)",
+    "saveOrderOnly": "Simpan Pesanan Saja",
+    "orderRecorded": "Pesanan tercatat ({id}). ",
+    "viewHistory": "Lihat Riwayat →",
+    "orderBlocked": "Maaf, akun ini sedang dinonaktifkan oleh admin.",
+    "orderFailed": "Gagal mencatat pesanan ke sistem. Pesanan WhatsApp tetap bisa dikirim."
+  },
+  "maintenance": {
+    "banner": "Situs sedang dalam pemeliharaan. Terima kasih atas pengertiannya."
+  },
+  "user": {
+    "portalBadge": "Portal Pelanggan",
+    "historyEyebrow": "Transaksi Saya",
+    "historyTitle": "Riwayat Pesanan",
+    "historySubtitle": "Pantau status pesanan yang pernah kamu kirim di Chicken LessFille Solo.",
+    "filterEmailLabel": "Cari Berdasarkan Email",
+    "filterEmailPlaceholder": "Masukkan email yang dipakai saat checkout",
+    "filterBtn": "Tampilkan",
+    "showAllBtn": "Semua Pesanan",
+    "historyEmpty": "Belum ada riwayat transaksi yang cocok.",
+    "colId": "ID",
+    "colDate": "Tanggal",
+    "colDesc": "Detail Pesanan",
+    "colBranch": "Cabang",
+    "colTotal": "Total",
+    "colStatus": "Status",
+    "profileEyebrow": "Data Pelanggan",
+    "profileTitle": "Profil Saya",
+    "profileSubtitle": "Simpan nama, email, nomor WhatsApp, alamat, dan cabang favorit agar checkout lebih cepat.",
+    "profileName": "Nama Lengkap",
+    "profileEmail": "Alamat Email",
+    "profilePhone": "Nomor WhatsApp / HP",
+    "profileAddress": "Alamat Lengkap",
+    "profileBranch": "Cabang Favorit",
+    "profileSaveBtn": "Simpan Profil",
+    "profileSaved": "Profil berhasil disimpan dan disinkronkan!",
+    "profileValidation": "Nama dan email wajib diisi untuk menyinkronkan profil.",
+    "profileBlocked": "Profil ini sedang diblokir oleh admin.",
+    "openHistoryLink": "Buka Riwayat Pesanan",
+    "redirecting": "Mengalihkan ke halaman tujuan..."
   },
   "footer": {
     "rights": "Informasi dan menu dimuat langsung dari berkas resmi bisnis."

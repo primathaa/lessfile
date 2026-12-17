@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#FF2C2C" />
     <title>Cart — Chicken LessFille Solo</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%23FF2C2C%27/%3E%3Ctext x=%2716%27 y=%2721%27 text-anchor=%27middle%27 font-family=%27sans-serif%27 font-size=%2714%27 font-weight=%27800%27 fill=%27white%27%3ELF%3C/text%3E%3C/svg%3E" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -35,6 +36,20 @@
           >
             <span aria-hidden="true">&larr;</span>
             <span data-i18n="nav.backToMenu"></span>
+          </a>
+          <a
+            href="../user/riwayat.html"
+            class="ax-btn ax-btn-ghost hidden md:inline-flex shrink-0 text-xs"
+            data-i18n="nav.historyFull"
+          >
+            Riwayat Pesanan
+          </a>
+          <a
+            href="../user/profil.html"
+            class="ax-btn ax-btn-ghost hidden md:inline-flex shrink-0 text-xs"
+            data-i18n="nav.profile"
+          >
+            Profil Saya
           </a>
         </div>
 
@@ -112,6 +127,17 @@
             </div>
 
             <div class="space-y-1.5">
+              <label for="customer-email" class="block text-xs font-extrabold text-text-primary" data-i18n="cart.emailLabel"></label>
+              <input
+                id="customer-email"
+                type="email"
+                class="ax-input"
+                data-i18n-placeholder="cart.emailPlaceholder"
+                autocomplete="email"
+              />
+            </div>
+
+            <div class="space-y-1.5">
               <span class="block text-xs font-extrabold text-text-primary" data-i18n="cart.orderTypeLabel"></span>
               <div class="grid grid-cols-2 gap-2">
                 <label class="ax-radio-card">
@@ -178,6 +204,12 @@
                 data-i18n="cart.sendWhatsApp"
               ></button>
               <button
+                id="record-only-btn"
+                type="button"
+                class="ax-btn ax-btn-soft w-full"
+                data-i18n="cart.saveOrderOnly"
+              ></button>
+              <button
                 id="copy-summary-btn"
                 type="button"
                 class="ax-btn ax-btn-outline w-full"
@@ -192,9 +224,18 @@
     </main>
 
     <footer class="mt-8 border-t border-border-default bg-bg-surface pt-6 pb-24 lg:pb-6">
-      <div class="mx-auto max-w-[1140px] px-3.5 sm:px-5 lg:px-6 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between text-xs text-text-secondary">
-        <strong id="brand-name-footer" class="text-text-primary"></strong>
-        <span data-i18n="footer.rights"></span>
+      <div class="mx-auto max-w-[1140px] px-3.5 sm:px-5 lg:px-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between text-xs text-text-secondary">
+        <div class="flex flex-col gap-1">
+          <strong id="brand-name-footer" class="text-text-primary"></strong>
+          <span data-i18n="footer.rights"></span>
+        </div>
+        <nav class="flex flex-wrap items-center gap-3 font-semibold" aria-label="Portal links">
+          <a href="../user/riwayat.html" class="hover:text-text-accent transition-colors" data-i18n="nav.historyFull">Riwayat Pesanan</a>
+          <span aria-hidden="true">·</span>
+          <a href="../user/profil.html" class="hover:text-text-accent transition-colors" data-i18n="nav.profile">Profil Saya</a>
+          <span aria-hidden="true">·</span>
+          <a href="../admin/" class="hover:text-text-accent transition-colors" data-i18n="nav.admin">Admin Panel</a>
+        </nav>
       </div>
     </footer>
 

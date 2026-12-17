@@ -532,6 +532,16 @@ def create_flask_app():
     def cart_page():
         return send_from_directory(BASE_DIR / "cart", "index.html")
 
+    @app.get("/admin")
+    @app.get("/admin/")
+    def admin_page():
+        return send_from_directory(BASE_DIR / "admin", "index.html")
+
+    @app.get("/user")
+    @app.get("/user/")
+    def user_page():
+        return send_from_directory(BASE_DIR / "user", "index.html")
+
     @app.get("/api/site-data")
     def api_site_data():
         return jsonify(load_site_data())
@@ -558,7 +568,11 @@ def create_flask_app():
     @app.get("/<path:rel_path>")
     def static_files(rel_path: str):
         target = (BASE_DIR / rel_path).resolve()
-        if not str(target).startswith(str(BASE_DIR)) or not target.is_file():
+        if not str(target).startswith(str(BASE_DIR)):
+            abort(404)
+        if target.is_dir() and (target / "index.html").is_file():
+            return send_file(target / "index.html")
+        if not target.is_file():
             abort(404)
         return send_file(target)
 
@@ -583,8 +597,15 @@ class StdlibRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "Not found"}, status=404)
             return
         mime, _ = mimetypes.guess_type(str(path))
-        if path.suffix.lower() == ".webp":
+        ext = path.suffix.lower()
+        if ext == ".webp":
             mime = "image/webp"
+        elif ext == ".otf":
+            mime = "font/otf"
+        elif ext == ".woff2":
+            mime = "font/woff2"
+        elif ext == ".svg":
+            mime = "image/svg+xml"
         self._send_bytes(200, mime or "application/octet-stream", path.read_bytes())
 
     def do_GET(self) -> None:
@@ -596,6 +617,12 @@ class StdlibRequestHandler(BaseHTTPRequestHandler):
             return
         if req_path in ("/cart", "/cart/", "/cart/index.html"):
             self._send_file(BASE_DIR / "cart" / "index.html")
+            return
+        if req_path in ("/admin", "/admin/", "/admin/index.html"):
+            self._send_file(BASE_DIR / "admin" / "index.html")
+            return
+        if req_path in ("/user", "/user/", "/user/index.html"):
+            self._send_file(BASE_DIR / "user" / "index.html")
             return
         if req_path == "/api/site-data":
             self._send_json(load_site_data())
@@ -620,9 +647,13 @@ class StdlibRequestHandler(BaseHTTPRequestHandler):
 
         rel = req_path.lstrip("/")
         candidate = (BASE_DIR / rel).resolve()
-        if str(candidate).startswith(str(BASE_DIR)) and candidate.is_file():
-            self._send_file(candidate)
-            return
+        if str(candidate).startswith(str(BASE_DIR)):
+            if candidate.is_dir() and (candidate / "index.html").is_file():
+                self._send_file(candidate / "index.html")
+                return
+            if candidate.is_file():
+                self._send_file(candidate)
+                return
 
         self._send_json({"error": "Not found"}, status=404)
 

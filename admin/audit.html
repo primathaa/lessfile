@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Audit Log — Admin Chicken LessFille Solo</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2316587B%27/%3E%3Ctext x=%2716%27 y=%2721%27 text-anchor=%27middle%27 font-family=%27sans-serif%27 font-size=%2714%27 font-weight=%27800%27 fill=%27white%27%3ELF%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="../assets/css/base.css" />
+    <link rel="stylesheet" href="../assets/css/layout.css" />
+    <link rel="stylesheet" href="../assets/css/components.css" />
+  </head>
+  <body>
+    <div class="admin-shell">
+      <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+      <aside id="admin-sidebar" class="admin-sidebar"></aside>
+
+      <div class="admin-main-wrap">
+        <header id="admin-topbar" class="admin-topbar"></header>
+        <div id="admin-maint-banner" class="maintenance-bar" hidden></div>
+
+        <main class="admin-content">
+          <div class="card">
+            <div class="toolbar">
+              <div class="toolbar-group" style="flex:1;">
+                <input id="audit-admin-filter" type="search" class="form-control" style="max-width:250px;" placeholder="Filter admin / target / detail..." />
+                <select id="audit-action-filter" class="form-control" style="max-width:170px;">
+                  <option value="">Semua Aksi</option>
+                  <option value="LOGIN">LOGIN</option>
+                  <option value="LOGOUT">LOGOUT</option>
+                  <option value="CREATE">CREATE</option>
+                  <option value="UPDATE">UPDATE</option>
+                  <option value="DELETE">DELETE</option>
+                  <option value="SETTINGS">SETTINGS</option>
+                  <option value="RESET">RESET</option>
+                  <option value="INIT">INIT</option>
+                </select>
+              </div>
+              <span class="badge badge-info">Read-Only · 50 baris/hal</span>
+            </div>
+
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>Timestamp</th>
+                    <th>Admin</th>
+                    <th>Aksi</th>
+                    <th>Target</th>
+                    <th>Status</th>
+                    <th>Detail</th>
+                  </tr>
+                </thead>
+                <tbody id="audit-tbody">
+                  <tr><td colspan="6"><div class="skeleton"></div></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div id="audit-pagination" class="pagination"></div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <script type="module" src="../assets/js/audit.js"></script>
+  </body>
+</html>

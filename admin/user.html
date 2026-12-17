@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Manajemen User — Admin Chicken LessFille Solo</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2316587B%27/%3E%3Ctext x=%2716%27 y=%2721%27 text-anchor=%27middle%27 font-family=%27sans-serif%27 font-size=%2714%27 font-weight=%27800%27 fill=%27white%27%3ELF%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="../assets/css/base.css" />
+    <link rel="stylesheet" href="../assets/css/layout.css" />
+    <link rel="stylesheet" href="../assets/css/components.css" />
+  </head>
+  <body>
+    <div class="admin-shell">
+      <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+      <aside id="admin-sidebar" class="admin-sidebar"></aside>
+
+      <div class="admin-main-wrap">
+        <header id="admin-topbar" class="admin-topbar"></header>
+        <div id="admin-maint-banner" class="maintenance-bar" hidden></div>
+
+        <main class="admin-content">
+          <div class="card">
+            <div class="toolbar">
+              <div class="toolbar-group" style="flex:1;">
+                <input id="user-search" type="search" class="form-control" style="max-width:280px;" placeholder="Cari nama, email, atau WA..." />
+                <select id="user-status-filter" class="form-control" style="max-width:160px;">
+                  <option value="">Semua Status</option>
+                  <option value="Aktif">Aktif</option>
+                  <option value="Blocked">Blocked</option>
+                </select>
+              </div>
+              <button type="button" id="add-user-btn" class="btn btn-primary btn-sm">+ Tambah User</button>
+            </div>
+
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Nama</th>
+                    <th>Email</th>
+                    <th>WhatsApp</th>
+                    <th>Cabang Favorit</th>
+                    <th>Last Login</th>
+                    <th>Status</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="user-tbody">
+                  <tr><td colspan="8"><div class="skeleton"></div></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div id="user-pagination" class="pagination"></div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <div id="user-modal-backdrop" class="modal-backdrop">
+      <div class="modal" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h2 class="card-title">Tambah / Edit Pelanggan</h2>
+          <button type="button" id="close-user-modal" class="btn btn-ghost btn-sm">×</button>
+        </div>
+        <form id="user-form">
+          <div class="form-group">
+            <label for="u-name" class="form-label">Nama Lengkap</label>
+            <input id="u-name" type="text" class="form-control" required />
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="u-email" class="form-label">Email</label>
+              <input id="u-email" type="email" class="form-control" required />
+            </div>
+            <div class="form-group">
+              <label for="u-phone" class="form-label">No. WhatsApp</label>
+              <input id="u-phone" type="text" class="form-control" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="u-address" class="form-label">Alamat</label>
+            <input id="u-address" type="text" class="form-control" />
+          </div>
+          <div class="form-group">
+            <label for="u-branch" class="form-label">Cabang Favorit</label>
+            <select id="u-branch" class="form-control">
+              <option value="LessFille 1 – Colomadu">LessFille 1 – Colomadu</option>
+              <option value="LessFille 2 – Kartasura">LessFille 2 – Kartasura</option>
+              <option value="LessFille 3 – Baturan">LessFille 3 – Baturan</option>
+            </select>
+          </div>
+          <div class="modal-footer">
+            <button type="button" id="cancel-user-modal" class="btn btn-ghost">Batal</button>
+            <button type="submit" class="btn btn-primary">Simpan</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script type="module" src="../assets/js/user.js"></script>
+  </body>
+</html>

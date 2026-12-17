@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Login Admin — Chicken LessFille Solo</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2316587B%27/%3E%3Ctext x=%2716%27 y=%2721%27 text-anchor=%27middle%27 font-family=%27sans-serif%27 font-size=%2714%27 font-weight=%27800%27 fill=%27white%27%3ELF%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="../assets/css/base.css" />
+    <link rel="stylesheet" href="../assets/css/components.css" />
+  </head>
+  <body class="login-page">
+    <main class="login-card">
+      <div class="login-banner">
+        <div class="flex items-center gap-3">
+          <span
+            style="width:40px;height:40px;border-radius:10px;background:var(--accent);color:var(--ink);display:inline-flex;align-items:center;justify-content:center;font-weight:700;"
+            >LF</span
+          >
+          <div>
+            <h1 style="font-size:1.25rem;color:#FFFDF8;">Chicken LessFille Solo</h1>
+            <p style="font-size:0.82rem;color:rgba(255,253,248,0.82);">Panel Admin &amp; Operasional</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="login-body">
+        <form id="login-form" novalidate>
+          <div class="form-group">
+            <label for="login-email" class="form-label">Email Admin</label>
+            <input
+              id="login-email"
+              type="email"
+              class="form-control"
+              placeholder="admin@lessfille.com"
+              autocomplete="username"
+              required
+            />
+          </div>
+
+          <div class="form-group">
+            <label for="login-password" class="form-label">Password</label>
+            <input
+              id="login-password"
+              type="password"
+              class="form-control"
+              placeholder="Masukkan password"
+              autocomplete="current-password"
+              required
+            />
+          </div>
+
+          <button id="login-submit" type="submit" class="btn btn-primary w-full mt-2">
+            Masuk ke Dashboard
+          </button>
+        </form>
+
+        <div
+          class="mt-4"
+          style="padding:12px;border-radius:8px;background:var(--surface-muted);border:1px solid var(--border-subtle);font-size:0.8rem;"
+        >
+          <strong>Akses Default:</strong><br />
+          Email: <code>admin@lessfille.com</code><br />
+          Password: <code>lessfille2026</code>
+        </div>
+
+        <div class="mt-4" style="text-align:center;">
+          <a href="../" class="btn btn-ghost btn-sm">&larr; Kembali ke Storefront Pelanggan</a>
+        </div>
+      </div>
+    </main>
+
+    <script type="module">
+      import { getSession, isSessionExpired, login } from "../assets/js/auth.js";
+      import { showToast } from "../assets/js/toast.js";
+
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("reason") === "expired") {
+        showToast("Sesi berakhir, silakan login kembali", "warn");
+      }
+
+      const existing = getSession();
+      if (existing && !isSessionExpired(existing)) {
+        window.location.replace("./home.html");
+      }
+
+      const form = document.getElementById("login-form");
+      const btn = document.getElementById("login-submit");
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const email = document.getElementById("login-email").value.trim();
+        const password = document.getElementById("login-password").value;
+
+        if (!email || !password) {
+          showToast("Email dan password wajib diisi", "error");
+          return;
+        }
+
+        btn.disabled = true;
+        btn.textContent = "Memeriksa...";
+        try {
+          await login(email, password);
+          showToast("Login berhasil", "success");
+          window.location.href = "./home.html";
+        } catch (err) {
+          showToast(err?.message || "Email atau password salah", "error");
+          btn.disabled = false;
+          btn.textContent = "Masuk ke Dashboard";
+        }
+      });
+    </script>
+  </body>
+</html>

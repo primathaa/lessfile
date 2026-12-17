@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pengaturan — Admin Chicken LessFille Solo</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2316587B%27/%3E%3Ctext x=%2716%27 y=%2721%27 text-anchor=%27middle%27 font-family=%27sans-serif%27 font-size=%2714%27 font-weight=%27800%27 fill=%27white%27%3ELF%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="../assets/css/base.css" />
+    <link rel="stylesheet" href="../assets/css/layout.css" />
+    <link rel="stylesheet" href="../assets/css/components.css" />
+  </head>
+  <body>
+    <div class="admin-shell">
+      <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+      <aside id="admin-sidebar" class="admin-sidebar"></aside>
+
+      <div class="admin-main-wrap">
+        <header id="admin-topbar" class="admin-topbar"></header>
+        <div id="admin-maint-banner" class="maintenance-bar" hidden></div>
+
+        <main class="admin-content">
+          <section class="grid-12">
+            <!-- (a) Profil Admin -->
+            <div class="card col-6">
+              <div class="card-header">
+                <h2 class="card-title">Profil Admin</h2>
+              </div>
+              <form id="profile-form">
+                <div class="form-group">
+                  <label for="admin-name" class="form-label">Nama Tampilan</label>
+                  <input id="admin-name" type="text" class="form-control" required />
+                </div>
+                <div class="form-group">
+                  <label for="admin-email" class="form-label">Email Admin</label>
+                  <input id="admin-email" type="email" class="form-control" required />
+                </div>
+                <button type="submit" class="btn btn-primary">Simpan Profil</button>
+              </form>
+            </div>
+
+            <!-- (b) Keamanan / Ubah Password -->
+            <div class="card col-6">
+              <div class="card-header">
+                <h2 class="card-title">Ubah Password</h2>
+              </div>
+              <form id="password-form">
+                <div class="form-group">
+                  <label for="pwd-old" class="form-label">Password Lama</label>
+                  <input id="pwd-old" type="password" class="form-control" required />
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="pwd-new" class="form-label">Password Baru</label>
+                    <input id="pwd-new" type="password" class="form-control" minlength="6" required />
+                  </div>
+                  <div class="form-group">
+                    <label for="pwd-confirm" class="form-label">Konfirmasi Password</label>
+                    <input id="pwd-confirm" type="password" class="form-control" minlength="6" required />
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-primary">Perbarui Password</button>
+              </form>
+            </div>
+
+            <!-- (c) Koneksi Google Sheets API -->
+            <div class="card col-12">
+              <div class="card-header">
+                <h2 class="card-title">Koneksi Database Google Sheets (Apps Script Web App)</h2>
+                <span id="conn-mode-badge" class="badge badge-info">Local</span>
+              </div>
+              <p class="text-muted mb-3" style="font-size:0.86rem;">
+                Kosongkan untuk menggunakan penyimpanan lokal otomatis di browser (siap pakai di GitHub Pages).
+                Isi dengan URL Web App dari <code>scripts/google-apps-script/Code.gs</code> untuk sinkronisasi langsung ke Google Spreadsheet Anda.
+              </p>
+              <div class="form-row">
+                <div class="form-group" style="margin-bottom:0;">
+                  <label for="api-base-url" class="form-label">URL Web App Google Apps Script</label>
+                  <input id="api-base-url" type="url" class="form-control" placeholder="https://script.google.com/macros/s/.../exec" />
+                </div>
+                <div class="flex items-center gap-2 flex-wrap" style="align-self:flex-end;">
+                  <button type="button" id="save-api-btn" class="btn btn-primary">Simpan &amp; Tes Koneksi</button>
+                  <button type="button" id="sync-remote-btn" class="btn btn-accent">Sinkronkan Data ke Sheet</button>
+                  <button type="button" id="reset-api-btn" class="btn btn-ghost">Pakai Mode Lokal</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- (d) Maintenance Mode & (e) Notifikasi -->
+            <div class="card col-6">
+              <div class="card-header">
+                <h2 class="card-title">Maintenance Mode &amp; Notifikasi</h2>
+              </div>
+              <form id="system-settings-form">
+                <div class="toggle-row mb-3">
+                  <div>
+                    <div style="font-weight:700;font-size:0.9rem;">Maintenance Mode</div>
+                    <div class="text-muted" style="font-size:0.78rem;">Tampilkan banner pemeliharaan di halaman user</div>
+                  </div>
+                  <input id="set-maint" type="checkbox" class="toggle-input" />
+                </div>
+
+                <div class="form-group">
+                  <label for="set-maint-msg" class="form-label">Pesan Banner Pemeliharaan</label>
+                  <input id="set-maint-msg" type="text" class="form-control" />
+                </div>
+
+                <div class="toggle-row mb-2">
+                  <span style="font-weight:600;font-size:0.86rem;">Notifikasi Transaksi Baru</span>
+                  <input id="set-notif-tx" type="checkbox" class="toggle-input" />
+                </div>
+                <div class="toggle-row mb-2">
+                  <span style="font-weight:600;font-size:0.86rem;">Notifikasi Stok Rendah</span>
+                  <input id="set-notif-stock" type="checkbox" class="toggle-input" />
+                </div>
+                <div class="toggle-row mb-3">
+                  <span style="font-weight:600;font-size:0.86rem;">Notifikasi Perubahan Shift</span>
+                  <input id="set-notif-shift" type="checkbox" class="toggle-input" />
+                </div>
+
+                <div class="form-group">
+                  <label for="set-stock-threshold" class="form-label">Batas Minimum Stok Rendah</label>
+                  <input id="set-stock-threshold" type="number" min="1" class="form-control" value="10" />
+                </div>
+
+                <button type="submit" class="btn btn-primary">Simpan Pengaturan Sistem</button>
+              </form>
+            </div>
+
+            <!-- (f) Backup, (g) Reset Data & (h) Logout -->
+            <div class="card col-6">
+              <div class="card-header">
+                <h2 class="card-title">Backup, Reset Data &amp; Sesi</h2>
+              </div>
+
+              <div class="mb-4" style="padding-bottom:16px;border-bottom:1px solid var(--border-subtle);">
+                <h3 style="font-size:0.95rem;" class="mb-2">Backup &amp; Export Data</h3>
+                <p class="text-muted mb-3" style="font-size:0.84rem;">
+                  Unduh seluruh data sheet (Products, Transactions, Schedules, Users, AuditLog) dalam format CSV.
+                </p>
+                <button type="button" id="backup-export-btn" class="btn btn-accent">Export Semua Data (CSV)</button>
+              </div>
+
+              <div class="mb-4" style="padding-bottom:16px;border-bottom:1px solid var(--border-subtle);">
+                <h3 style="font-size:0.95rem;color:var(--danger);" class="mb-2">Reset Data (Berbahaya)</h3>
+                <p class="text-muted mb-2" style="font-size:0.82rem;">
+                  Hard reset akan mengosongkan transaksi dan mengembalikan database ke setelan awal. Memerlukan konfirmasi 2x.
+                </p>
+                <label class="flex items-center gap-2 mb-2" style="font-size:0.84rem;cursor:pointer;">
+                  <input id="reset-check" type="checkbox" />
+                  <span>Saya memahami data operasional akan di-reset permanen</span>
+                </label>
+                <div class="flex gap-2">
+                  <input id="reset-word" type="text" class="form-control" placeholder='Ketik "RESET"' style="max-width:160px;" />
+                  <button type="button" id="reset-data-btn" class="btn btn-danger">Reset Data</button>
+                </div>
+              </div>
+
+              <div>
+                <h3 style="font-size:0.95rem;" class="mb-2">Keluar dari Sesi Admin</h3>
+                <button type="button" id="settings-logout-btn" class="btn btn-ghost">Logout Sekarang</button>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <script type="module" src="../assets/js/pengaturan.js"></script>
+  </body>
+</html>

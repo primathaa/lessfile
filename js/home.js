@@ -1,4 +1,5 @@
 import { CartStore } from "./cart-store.js";
+import { getSavedUserProfile, mountMaintenanceBanner, recordCustomerOrder } from "./customer-bridge.js";
 import { bindMenuImage, loadSiteData } from "./data-loader.js";
 import { I18n } from "./i18n.js";
 
@@ -200,6 +201,8 @@ function createMenuCard(cat, item) {
   const itemKey = `${cat.slug}::${item.slug}`;
   const sel = getCardState(itemKey);
   const variant = item.variants[sel.variantIdx] || item.variants[0];
+  const variantStock = Number.isFinite(Number(variant.stock)) ? Number(variant.stock) : 50;
+  const isOutOfStock = variantStock <= 0 || variant.is_available === false;
   const upgradeExtra = cat.upgrade && sel.upgradeCombo ? cat.upgrade.price_idr : 0;
   const activePrice = variant.price_idr + upgradeExtra;
   const cartKey = cart.buildKey(variant.menu_code, Boolean(cat.upgrade && sel.upgradeCombo));
@@ -240,6 +243,9 @@ function createMenuCard(cat, item) {
     info.appendChild(
       el("div", "pt-0.5 text-[10px] font-bold text-text-secondary", i18n.tx(item.availability_note))
     );
+  }
+  if (isOutOfStock) {
+    info.appendChild(el("span", "ax-badge ax-badge-soft mt-1", i18n.t("menu.outOfStock")));
   }
   topGroup.appendChild(info);
 
@@ -296,6 +302,15 @@ function createMenuCard(cat, item) {
 
   if (qty > 0) {
     footer.appendChild(buildStepperControl(cartKey, qty));
+  } else if (isOutOfStock) {
+    const outBtn = el(
+      "button",
+      "ax-btn ax-btn-muted min-h-[34px] px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-extrabold opacity-60 cursor-not-allowed",
+      i18n.t("menu.outOfStock")
+    );
+    outBtn.type = "button";
+    outBtn.disabled = true;
+    footer.appendChild(outBtn);
   } else {
     const addBtn = el(
       "button",
@@ -322,6 +337,8 @@ function createMenuCard(cat, item) {
 
 function createAddonRow(cat, item) {
   const variant = item.variants[0];
+  const variantStock = Number.isFinite(Number(variant.stock)) ? Number(variant.stock) : 50;
+  const isOutOfStock = variantStock <= 0 || variant.is_available === false;
   const cartKey = cart.buildKey(variant.menu_code, false);
   const qty = cart.getQty(cartKey);
 
@@ -352,6 +369,15 @@ function createAddonRow(cat, item) {
 
   if (qty > 0) {
     right.appendChild(buildStepperControl(cartKey, qty));
+  } else if (isOutOfStock) {
+    const outBtn = el(
+      "button",
+      "ax-btn ax-btn-muted min-h-[34px] px-3 py-1.5 text-xs font-extrabold opacity-60 cursor-not-allowed",
+      i18n.t("menu.outOfStock")
+    );
+    outBtn.type = "button";
+    outBtn.disabled = true;
+    right.appendChild(outBtn);
   } else {
     const addBtn = el(
       "button",
@@ -498,7 +524,18 @@ function populateInspectorBranches() {
   });
 
   if (previous) select.value = previous;
-  else if (state.data.branches[0]) select.value = state.data.branches[0].name;
+  else {
+    const saved = getSavedUserProfile();
+    const matchedSaved = saved.branch && state.data.branches.some((b) => b.name === saved.branch);
+    if (matchedSaved) select.value = saved.branch;
+    else if (state.data.branches[0]) select.value = state.data.branches[0].name;
+  }
+
+  const nameInput = document.getElementById("inspector-customer-name");
+  if (nameInput && !nameInput.value) {
+    const saved = getSavedUserProfile();
+    if (saved.name) nameInput.value = saved.name;
+  }
 }
 
 function updateCartChrome() {
@@ -578,7 +615,29 @@ function updateCartChrome() {
   });
 }
 
-function handleInspectorCheckout() {
+function renderInspectorFeedbackLink(feedbackEl, txId, waUrl) {
+  if (!feedbackEl) return;
+  feedbackEl.hidden = false;
+  feedbackEl.className =
+    "rounded-[var(--radius-element)] border border-success/40 bg-[var(--color-success-muted)] px-2.5 py-1.5 text-[11px] font-semibold text-success";
+  feedbackEl.innerHTML = "";
+  feedbackEl.appendChild(
+    document.createTextNode(i18n.t("cart.orderRecorded", { id: txId || "OK" }))
+  );
+  const histLink = el("a", "underline font-extrabold", i18n.t("cart.viewHistory"));
+  histLink.href = "./user/riwayat.html";
+  feedbackEl.appendChild(histLink);
+  if (waUrl) {
+    feedbackEl.appendChild(document.createTextNode(" · "));
+    const waLink = el("a", "underline font-bold", i18n.t("contact.chatWa"));
+    waLink.href = waUrl;
+    waLink.target = "_blank";
+    waLink.rel = "noopener noreferrer";
+    feedbackEl.appendChild(waLink);
+  }
+}
+
+async function handleInspectorCheckout() {
   const feedback = document.getElementById("inspector-feedback");
   const branchVal = document.getElementById("inspector-branch")?.value.trim() || "";
   const customerName = document.getElementById("inspector-customer-name")?.value.trim() || "";
@@ -588,6 +647,8 @@ function handleInspectorCheckout() {
   if (!branchVal) {
     if (feedback) {
       feedback.hidden = false;
+      feedback.className =
+        "rounded-[var(--radius-element)] border border-accent/30 bg-accent-muted px-2.5 py-1.5 text-[11px] font-semibold text-text-accent";
       feedback.textContent = i18n.t("cart.validationBranch");
     }
     document.getElementById("inspector-branch")?.focus();
@@ -628,7 +689,33 @@ function handleInspectorCheckout() {
   lines.push("", `${i18n.t("cart.waTotal")}: ${i18n.formatIDR(subtotal)}`);
   const waNumber = normalizeWaNumber(state.data.business.contact.whatsapp);
   const url = `https://wa.me/${waNumber}?text=${encodeURIComponent(lines.join("\n"))}`;
-  window.open(url, "_blank", "noopener,noreferrer");
+
+  try {
+    const rec = await recordCustomerOrder({
+      customerName,
+      branch: branchVal,
+      orderType: state.orderMode,
+      items,
+      subtotal,
+    });
+    if (!rec.ok && rec.blocked) {
+      if (feedback) {
+        feedback.hidden = false;
+        feedback.className =
+          "rounded-[var(--radius-element)] border border-accent/30 bg-accent-muted px-2.5 py-1.5 text-[11px] font-semibold text-text-accent";
+        feedback.textContent = i18n.t("cart.orderBlocked");
+      }
+      return;
+    }
+    cart.clear();
+    renderInspectorFeedbackLink(feedback, rec.transaction?.id, url);
+    window.open(url, "_blank", "noopener,noreferrer");
+    state.data = await loadSiteData(BASE_PATH);
+    renderMenu();
+  } catch (err) {
+    console.error(err);
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
 }
 
 function renderBusinessSection() {
@@ -870,7 +957,10 @@ async function boot() {
 
   document.getElementById("inspector-checkout-btn")?.addEventListener("click", handleInspectorCheckout);
 
-  i18n.onChange(() => renderAll());
+  i18n.onChange(() => {
+    renderAll();
+    mountMaintenanceBanner(i18n);
+  });
   cart.subscribe(() => {
     updateCartChrome();
     if (state.data) renderMenu();
@@ -879,6 +969,7 @@ async function boot() {
   try {
     state.data = await loadSiteData(BASE_PATH);
     renderAll();
+    mountMaintenanceBanner(i18n);
   } catch (err) {
     const container = document.getElementById("menu-container");
     if (container) {
