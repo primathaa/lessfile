@@ -18,6 +18,13 @@
 .card-title {
   font-size: 1.05rem;
   font-weight: 700;
+  color: var(--ink);
+}
+
+.chart-box {
+  position: relative;
+  height: 260px;
+  width: 100%;
 }
 
 .kpi-card {
@@ -32,17 +39,9 @@
   gap: 6px;
 }
 
-.kpi-card.is-accent {
-  border-top-color: var(--accent);
-}
-
-.kpi-card.is-success {
-  border-top-color: var(--success);
-}
-
-.kpi-card.is-warning {
-  border-top-color: var(--warning);
-}
+.kpi-card.is-accent { border-top-color: var(--accent); }
+.kpi-card.is-success { border-top-color: var(--success); }
+.kpi-card.is-warning { border-top-color: var(--warning); }
 
 .kpi-label {
   font-size: 0.78rem;
@@ -54,7 +53,7 @@
 
 .kpi-value {
   font-family: var(--font);
-  font-size: 1.6rem;
+  font-size: 1.55rem;
   font-weight: 700;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
@@ -83,19 +82,27 @@
 }
 
 .btn:disabled {
-  opacity: 0.5;
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
 .btn-sm {
-  min-height: 32px;
-  padding: 5px 10px;
-  font-size: 0.78rem;
+  min-height: 34px;
+  padding: 5px 11px;
+  font-size: 0.79rem;
+}
+
+@media (max-width: 420px) {
+  .toolbar .btn,
+  .toolbar label.btn {
+    min-height: 40px;
+    padding: 8px 12px;
+  }
 }
 
 .btn-primary {
   background: var(--primary);
-  color: #FFFDF8;
+  color: var(--on-primary);
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -104,31 +111,31 @@
 
 .btn-accent {
   background: var(--accent);
-  color: var(--ink);
+  color: var(--on-accent);
 }
 
 .btn-accent:hover:not(:disabled) {
-  background: #6ea2bf;
+  background: var(--accent-hover);
 }
 
 .btn-ghost {
   background: var(--surface);
-  border-color: var(--border);
+  border-color: var(--control-border);
   color: var(--ink);
 }
 
 .btn-ghost:hover:not(:disabled) {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--primary-text);
+  color: var(--primary-text);
 }
 
 .btn-danger {
-  background: var(--danger);
+  background: var(--danger-btn);
   color: #FFFFFF;
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: #921b12;
+  background: var(--danger-btn-hover);
 }
 
 /* Badges */
@@ -159,7 +166,7 @@
 
 .badge-info {
   background: var(--accent-soft);
-  color: var(--primary);
+  color: var(--primary-text);
 }
 
 /* Forms */
@@ -197,15 +204,20 @@
   min-height: 40px;
   padding: 8px 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   background: var(--surface);
   color: var(--ink);
   font-size: 0.9rem;
 }
 
+.form-control::placeholder {
+  color: var(--ink-muted);
+}
+
 .form-control:focus {
-  border-color: var(--primary);
+  border-color: var(--primary-text);
   outline: none;
+  box-shadow: 0 0 0 2px rgba(132, 179, 206, 0.35);
 }
 
 .form-row {
@@ -228,46 +240,49 @@
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   background: var(--surface-muted);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
 }
 
 .toggle-input {
-  width: 42px;
+  width: 44px;
   height: 24px;
   appearance: none;
-  background: var(--border);
+  background: var(--toggle-track);
+  border: 1px solid var(--control-border);
   border-radius: 999px;
   position: relative;
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
   flex-shrink: 0;
 }
 
 .toggle-input::after {
   content: "";
   position: absolute;
-  top: 3px;
-  left: 3px;
+  top: 2px;
+  left: 2px;
   width: 18px;
   height: 18px;
   border-radius: 50%;
   background: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
   transition: transform 0.15s ease;
 }
 
 .toggle-input:checked {
   background: var(--primary);
+  border-color: var(--primary);
 }
 
 .toggle-input:checked::after {
-  transform: translateX(18px);
+  transform: translateX(20px);
 }
 
 /* Tables with horizontal scroll on mobile */
 .table-wrap {
   width: 100%;
   overflow-x: auto;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
 }
@@ -277,6 +292,8 @@
   border-collapse: collapse;
   font-size: 0.86rem;
   min-width: 620px;
+  background: var(--surface);
+  color: var(--ink);
 }
 
 .table th {
@@ -293,6 +310,7 @@
   padding: 11px 12px;
   border-bottom: 1px solid var(--border-subtle);
   vertical-align: middle;
+  color: var(--ink);
 }
 
 .table tbody tr:last-child td {
@@ -300,7 +318,7 @@
 }
 
 .table tbody tr:hover {
-  background: rgba(132, 179, 206, 0.08);
+  background: rgba(132, 179, 206, 0.12);
 }
 
 /* Pagination */
@@ -326,7 +344,7 @@
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: rgba(18, 38, 50, 0.55);
+  background: rgba(11, 18, 24, 0.62);
   display: none;
   align-items: center;
   justify-content: center;
@@ -343,10 +361,11 @@
   max-height: 90vh;
   overflow-y: auto;
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-md);
   padding: 20px;
+  color: var(--ink);
 }
 
 .modal-header {
@@ -413,7 +432,7 @@
 .skeleton {
   height: 18px;
   border-radius: 6px;
-  background: linear-gradient(90deg, var(--surface-muted) 25%, #e5dcc5 50%, var(--surface-muted) 75%);
+  background: linear-gradient(90deg, var(--surface-muted) 25%, var(--border-subtle) 50%, var(--surface-muted) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.2s infinite;
 }
@@ -440,10 +459,12 @@
 
 .mini-cal-cell {
   position: relative;
-  min-height: 36px;
+  min-width: 40px;
+  min-height: 40px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
+  color: var(--ink);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -458,7 +479,7 @@
 
 .mini-cal-cell.is-selected {
   background: var(--primary);
-  color: #FFFDF8;
+  color: var(--on-primary);
 }
 
 .mini-cal-cell.is-today {
@@ -474,7 +495,7 @@
 }
 
 .mini-cal-cell.is-selected .mini-cal-dot {
-  background: #FFFDF8;
+  background: var(--on-primary);
 }
 
 /* Login centered page */
@@ -489,7 +510,7 @@
 
 .login-card {
   width: 100%;
-  max-width: 420px;
+  max-width: 430px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -498,17 +519,29 @@
 }
 
 .login-banner {
-  background: var(--primary);
-  color: #FFFDF8;
-  padding: 24px;
+  background: var(--sidebar-bg);
+  color: var(--sidebar-text);
+  padding: 20px 22px;
+}
+
+.login-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 22px 0;
 }
 
 .login-body {
-  padding: 24px;
+  padding: 18px 22px 24px;
 }
 
-.chart-box {
-  position: relative;
-  height: 260px;
-  width: 100%;
+.login-hint {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  color: var(--ink);
 }

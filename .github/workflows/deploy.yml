@@ -25,8 +25,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Sync storefront data and images
-        run: bash scripts/sync-assets.sh
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/lessfile-target
+        run: bash scripts/sync-assets.sh --ci
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

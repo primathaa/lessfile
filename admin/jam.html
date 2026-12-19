@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" data-admin-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -20,51 +20,49 @@
         <header id="admin-topbar" class="admin-topbar"></header>
         <div id="admin-maint-banner" class="maintenance-bar" hidden></div>
 
-        <main class="admin-content">
+        <main id="main-content" class="admin-content">
           <section class="grid-12">
-            <!-- Mini Calendar (1 Month) -->
             <div class="card col-4">
               <div class="card-header">
-                <h2 id="mini-cal-month" class="card-title">Kalender Shift</h2>
+                <h2 id="mini-cal-month" class="card-title" data-i18n="admin.jam.calTitle">Kalender Shift</h2>
                 <div class="flex gap-2">
-                  <button type="button" id="cal-prev" class="btn btn-ghost btn-sm">&larr;</button>
-                  <button type="button" id="cal-next" class="btn btn-ghost btn-sm">&rarr;</button>
+                  <button type="button" id="cal-prev" class="btn btn-ghost btn-sm" data-i18n-aria="admin.jam.prevMonthAria" aria-label="Bulan sebelumnya">&larr;</button>
+                  <button type="button" id="cal-next" class="btn btn-ghost btn-sm" data-i18n-aria="admin.jam.nextMonthAria" aria-label="Bulan berikutnya">&rarr;</button>
                 </div>
               </div>
               <div id="mini-cal-grid" class="mini-cal-grid"></div>
               <div class="mt-3 flex justify-between items-center">
-                <span id="cal-filter-label" class="text-muted" style="font-size:0.78rem;">Semua tanggal</span>
-                <button type="button" id="cal-clear-filter" class="btn btn-ghost btn-sm">Reset</button>
+                <span id="cal-filter-label" class="text-muted" style="font-size:0.78rem;" data-i18n="admin.jam.allDates">Semua tanggal</span>
+                <button type="button" id="cal-clear-filter" class="btn btn-ghost btn-sm" data-i18n="admin.reset">Reset</button>
               </div>
             </div>
 
-            <!-- Shift Table -->
             <div class="card col-8">
               <div class="toolbar">
                 <div class="toolbar-group" style="flex:1;">
-                  <input id="shift-date-filter" type="text" class="form-control" style="max-width:170px;" placeholder="Filter tanggal..." />
-                  <select id="shift-branch-filter" class="form-control" style="max-width:210px;">
-                    <option value="">Semua Cabang</option>
+                  <input id="shift-date-filter" type="text" class="form-control" style="max-width:170px;" data-i18n-placeholder="admin.jam.filterDatePlaceholder" data-i18n-aria="admin.jam.filterDatePlaceholder" placeholder="Filter tanggal..." />
+                  <select id="shift-branch-filter" class="form-control" style="max-width:210px;" data-i18n-aria="admin.jam.labelBranch" aria-label="Cabang">
+                    <option value="" data-i18n="admin.jam.allBranches">Semua Cabang</option>
                     <option value="LessFille 1 – Colomadu">LessFille 1 – Colomadu</option>
                     <option value="LessFille 2 – Kartasura">LessFille 2 – Kartasura</option>
                     <option value="LessFille 3 – Baturan">LessFille 3 – Baturan</option>
                   </select>
                 </div>
-                <button type="button" id="add-shift-btn" class="btn btn-primary btn-sm">+ Tambah Shift</button>
+                <button type="button" id="add-shift-btn" class="btn btn-primary btn-sm" data-i18n="admin.jam.addBtn">+ Tambah Shift</button>
               </div>
 
               <div class="table-wrap">
                 <table class="table">
                   <thead>
                     <tr>
-                      <th>Tanggal</th>
-                      <th>Shift</th>
-                      <th>Jam</th>
-                      <th>Durasi</th>
-                      <th>Staff On-Duty</th>
-                      <th>Cabang</th>
-                      <th>Status</th>
-                      <th>Aksi</th>
+                      <th data-i18n="admin.jam.colDate">Tanggal</th>
+                      <th data-i18n="admin.jam.colShift">Shift</th>
+                      <th data-i18n="admin.jam.colTime">Jam</th>
+                      <th data-i18n="admin.jam.colDuration">Durasi</th>
+                      <th data-i18n="admin.jam.colStaff">Staff On-Duty</th>
+                      <th data-i18n="admin.jam.colBranch">Cabang</th>
+                      <th data-i18n="admin.jam.colStatus">Status</th>
+                      <th data-i18n="admin.jam.colAction">Aksi</th>
                     </tr>
                   </thead>
                   <tbody id="shift-tbody">
@@ -78,48 +76,47 @@
       </div>
     </div>
 
-    <!-- Modal Shift -->
     <div id="shift-modal-backdrop" class="modal-backdrop">
-      <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="shift-modal-title">
         <div class="modal-header">
-          <h2 id="shift-modal-title" class="card-title">Tambah Jadwal Shift</h2>
-          <button type="button" id="close-shift-modal" class="btn btn-ghost btn-sm">×</button>
+          <h2 id="shift-modal-title" class="card-title" data-i18n="admin.jam.modalAdd">Tambah Jadwal Shift</h2>
+          <button type="button" id="close-shift-modal" class="btn btn-ghost btn-sm" data-i18n-aria="admin.close" aria-label="Tutup">×</button>
         </div>
         <form id="shift-form">
           <input id="shift-id" type="hidden" />
           <div class="form-row">
             <div class="form-group">
-              <label for="shift-date" class="form-label">Tanggal</label>
+              <label for="shift-date" class="form-label" data-i18n="admin.jam.labelDate">Tanggal</label>
               <input id="shift-date" type="text" class="form-control" required />
             </div>
             <div class="form-group">
-              <label for="shift-name" class="form-label">Shift</label>
+              <label for="shift-name" class="form-label" data-i18n="admin.jam.labelShift">Shift</label>
               <select id="shift-name" class="form-control">
-                <option value="Pagi">Pagi</option>
-                <option value="Siang">Siang</option>
-                <option value="Malam">Malam</option>
+                <option value="Pagi" data-i18n="admin.jam.shiftPagi">Pagi</option>
+                <option value="Siang" data-i18n="admin.jam.shiftSiang">Siang</option>
+                <option value="Malam" data-i18n="admin.jam.shiftMalam">Malam</option>
               </select>
             </div>
           </div>
 
           <div class="form-row">
             <div class="form-group">
-              <label for="shift-start" class="form-label">Jam Mulai</label>
+              <label for="shift-start" class="form-label" data-i18n="admin.jam.labelStart">Jam Mulai</label>
               <input id="shift-start" type="time" class="form-control" value="09:00" required />
             </div>
             <div class="form-group">
-              <label for="shift-end" class="form-label">Jam Selesai</label>
+              <label for="shift-end" class="form-label" data-i18n="admin.jam.labelEnd">Jam Selesai</label>
               <input id="shift-end" type="time" class="form-control" value="15:00" required />
             </div>
           </div>
 
           <div class="form-row">
             <div class="form-group">
-              <label for="shift-duration" class="form-label">Durasi (Jam)</label>
+              <label for="shift-duration" class="form-label" data-i18n="admin.jam.labelDuration">Durasi (Jam)</label>
               <input id="shift-duration" type="number" min="1" max="24" class="form-control" value="6" required />
             </div>
             <div class="form-group">
-              <label for="shift-branch" class="form-label">Cabang</label>
+              <label for="shift-branch" class="form-label" data-i18n="admin.jam.labelBranch">Cabang</label>
               <select id="shift-branch" class="form-control">
                 <option value="LessFille 1 – Colomadu">LessFille 1 – Colomadu</option>
                 <option value="LessFille 2 – Kartasura">LessFille 2 – Kartasura</option>
@@ -129,13 +126,13 @@
           </div>
 
           <div class="form-group">
-            <label for="shift-staff" class="form-label">Staff On-Duty</label>
-            <input id="shift-staff" type="text" class="form-control" placeholder="mis. Andi & Rina" required />
+            <label for="shift-staff" class="form-label" data-i18n="admin.jam.labelStaff">Staff On-Duty</label>
+            <input id="shift-staff" type="text" class="form-control" data-i18n-placeholder="admin.jam.staffPlaceholder" placeholder="mis. Andi & Rina" required />
           </div>
 
           <div class="modal-footer">
-            <button type="button" id="cancel-shift-modal" class="btn btn-ghost">Batal</button>
-            <button type="submit" class="btn btn-primary">Simpan Shift</button>
+            <button type="button" id="cancel-shift-modal" class="btn btn-ghost" data-i18n="admin.cancel">Batal</button>
+            <button type="submit" class="btn btn-primary" data-i18n="admin.jam.saveBtn">Simpan Shift</button>
           </div>
         </form>
       </div>

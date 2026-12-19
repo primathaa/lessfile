@@ -2,11 +2,17 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SOURCE_DIR="${1:-$(cd "$PROJECT_DIR/.." && pwd)}"
+export PATH="/home/primatha/.cargo/bin:$PATH"
 
-mkdir -p "$PROJECT_DIR/data" "$PROJECT_DIR/material"
-cp "$SOURCE_DIR/Chicken LessFille Solo.txt" "$PROJECT_DIR/data/Chicken LessFille Solo.txt"
-cp "$SOURCE_DIR/lessfilemenu.txt" "$PROJECT_DIR/data/lessfilemenu.txt"
-cp "$SOURCE_DIR/material"/*.webp "$PROJECT_DIR/material/"
-
-echo "Synced source files and menu images from $SOURCE_DIR to $PROJECT_DIR"
+if command -v cargo >/dev/null 2>&1; then
+  exec cargo run --quiet --manifest-path "$PROJECT_DIR/Cargo.toml" -p lessfile-sync -- --project-dir "$PROJECT_DIR" "$@"
+elif command -v lessfile-sync >/dev/null 2>&1; then
+  exec lessfile-sync --project-dir "$PROJECT_DIR" "$@"
+elif [[ -x "$PROJECT_DIR/target/release/lessfile-sync" ]]; then
+  exec "$PROJECT_DIR/target/release/lessfile-sync" --project-dir "$PROJECT_DIR" "$@"
+elif [[ -x "$PROJECT_DIR/target/debug/lessfile-sync" ]]; then
+  exec "$PROJECT_DIR/target/debug/lessfile-sync" --project-dir "$PROJECT_DIR" "$@"
+else
+  echo "Error: cargo or prebuilt lessfile-sync binary not found." >&2
+  exit 1
+fi

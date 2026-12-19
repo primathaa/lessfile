@@ -1,0 +1,8 @@
+[workspace]
+members = [
+    "crates/lessfile-core",
+    "crates/lessfile-server",
+    "crates/lessfile-sync",
+    "crates/lessfile-wasm",
+]
+resolver = "2"

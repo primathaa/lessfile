@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" data-admin-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -18,34 +18,36 @@
         <header id="admin-topbar" class="admin-topbar"></header>
         <div id="admin-maint-banner" class="maintenance-bar" hidden></div>
 
-        <main class="admin-content">
+        <main id="main-content" class="admin-content">
           <div class="card">
             <div class="toolbar">
-              <div class="toolbar-group" style="flex:1;min-width:240px;">
+              <div class="toolbar-group" style="flex:1;min-width:220px;">
                 <input
                   id="search-barang"
                   type="search"
                   class="form-control"
                   style="max-width:260px;"
+                  data-i18n-placeholder="admin.barang.searchPlaceholder"
+                  data-i18n-aria="admin.barang.searchPlaceholder"
                   placeholder="Cari nama / kode menu..."
                 />
-                <select id="filter-category" class="form-control" style="max-width:200px;">
-                  <option value="">Semua Kategori</option>
+                <select id="filter-category" class="form-control" style="max-width:200px;" data-i18n-aria="admin.barang.labelCategory" aria-label="Kategori">
+                  <option value="" data-i18n="admin.barang.allCategories">Semua Kategori</option>
                 </select>
-                <select id="filter-status" class="form-control" style="max-width:150px;">
-                  <option value="">Semua Status</option>
-                  <option value="Aktif">Aktif</option>
-                  <option value="Nonaktif">Nonaktif</option>
+                <select id="filter-status" class="form-control" style="max-width:150px;" data-i18n-aria="admin.barang.labelStatus" aria-label="Status">
+                  <option value="" data-i18n="admin.barang.allStatus">Semua Status</option>
+                  <option value="Aktif" data-i18n="admin.barang.statusActive">Aktif</option>
+                  <option value="Nonaktif" data-i18n="admin.barang.statusInactive">Nonaktif</option>
                 </select>
               </div>
 
               <div class="toolbar-group">
                 <label class="btn btn-ghost btn-sm" style="cursor:pointer;">
-                  Import CSV
+                  <span data-i18n="admin.barang.importCsv">Import CSV</span>
                   <input id="import-csv-input" type="file" accept=".csv" hidden />
                 </label>
-                <button type="button" id="export-csv-btn" class="btn btn-ghost btn-sm">Export CSV</button>
-                <button type="button" id="add-barang-btn" class="btn btn-primary btn-sm">+ Tambah Barang</button>
+                <button type="button" id="export-csv-btn" class="btn btn-ghost btn-sm" data-i18n="admin.barang.exportCsv">Export CSV</button>
+                <button type="button" id="add-barang-btn" class="btn btn-primary btn-sm" data-i18n="admin.barang.addBtn">+ Tambah Barang</button>
               </div>
             </div>
 
@@ -53,15 +55,15 @@
               <table class="table">
                 <thead>
                   <tr>
-                    <th>ID</th>
-                    <th>Kode</th>
-                    <th>Nama Menu / Barang</th>
-                    <th>Kategori</th>
-                    <th>Varian</th>
-                    <th>Harga</th>
-                    <th>Stok</th>
-                    <th>Status</th>
-                    <th>Aksi</th>
+                    <th data-i18n="admin.barang.colId">ID</th>
+                    <th data-i18n="admin.barang.colCode">Kode</th>
+                    <th data-i18n="admin.barang.colName">Nama Menu / Barang</th>
+                    <th data-i18n="admin.barang.colCategory">Kategori</th>
+                    <th data-i18n="admin.barang.colVariant">Varian</th>
+                    <th data-i18n="admin.barang.colPrice">Harga</th>
+                    <th data-i18n="admin.barang.colStock">Stok</th>
+                    <th data-i18n="admin.barang.colStatus">Status</th>
+                    <th data-i18n="admin.barang.colAction">Aksi</th>
                   </tr>
                 </thead>
                 <tbody id="barang-tbody">
@@ -76,65 +78,58 @@
       </div>
     </div>
 
-    <!-- Modal Form Barang -->
     <div id="barang-modal-backdrop" class="modal-backdrop">
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="barang-modal-title">
         <div class="modal-header">
-          <h2 id="barang-modal-title" class="card-title">Tambah Barang</h2>
-          <button type="button" id="close-barang-modal" class="btn btn-ghost btn-sm">×</button>
+          <h2 id="barang-modal-title" class="card-title" data-i18n="admin.barang.modalAdd">Tambah Barang</h2>
+          <button type="button" id="close-barang-modal" class="btn btn-ghost btn-sm" data-i18n-aria="admin.close" aria-label="Tutup">×</button>
         </div>
         <form id="barang-form">
           <input id="barang-id" type="hidden" />
           <div class="form-row">
             <div class="form-group">
-              <label for="barang-code" class="form-label">Kode Menu</label>
+              <label for="barang-code" class="form-label" data-i18n="admin.barang.labelCode">Kode Menu</label>
               <input id="barang-code" type="text" class="form-control" placeholder="0049" required />
             </div>
             <div class="form-group">
-              <label for="barang-category" class="form-label">Kategori</label>
-              <select id="barang-category" class="form-control" required>
-                <option value="CHICKEN BURGER BY LESSFILLE">CHICKEN BURGER BY LESSFILLE</option>
-                <option value="LESSFILLE EKONOMIS">LESSFILLE EKONOMIS</option>
-                <option value="LESSFILLE REGULER">LESSFILLE REGULER</option>
-                <option value="LESSFILLE ALACARTE">LESSFILLE ALACARTE</option>
-                <option value="LESSFILLE ADD-ON">LESSFILLE ADD-ON</option>
-              </select>
+              <label for="barang-category" class="form-label" data-i18n="admin.barang.labelCategory">Kategori</label>
+              <select id="barang-category" class="form-control" required></select>
             </div>
           </div>
 
           <div class="form-group">
-            <label for="barang-name" class="form-label">Nama Barang / Menu</label>
+            <label for="barang-name" class="form-label" data-i18n="admin.barang.labelName">Nama Barang / Menu</label>
             <input id="barang-name" type="text" class="form-control" required />
           </div>
 
           <div class="form-row">
             <div class="form-group">
-              <label for="barang-variant" class="form-label">Varian</label>
+              <label for="barang-variant" class="form-label" data-i18n="admin.barang.labelVariant">Varian</label>
               <input id="barang-variant" type="text" class="form-control" value="Regular" />
             </div>
             <div class="form-group">
-              <label for="barang-price" class="form-label">Harga (Rp)</label>
+              <label for="barang-price" class="form-label" data-i18n="admin.barang.labelPrice">Harga (Rp)</label>
               <input id="barang-price" type="number" min="0" class="form-control" required />
             </div>
           </div>
 
           <div class="form-row">
             <div class="form-group">
-              <label for="barang-stock" class="form-label">Stok</label>
+              <label for="barang-stock" class="form-label" data-i18n="admin.barang.labelStock">Stok</label>
               <input id="barang-stock" type="number" min="0" class="form-control" value="50" required />
             </div>
             <div class="form-group">
-              <label for="barang-status" class="form-label">Status</label>
+              <label for="barang-status" class="form-label" data-i18n="admin.barang.labelStatus">Status</label>
               <select id="barang-status" class="form-control">
-                <option value="Aktif">Aktif</option>
-                <option value="Nonaktif">Nonaktif</option>
+                <option value="Aktif" data-i18n="admin.barang.statusActive">Aktif</option>
+                <option value="Nonaktif" data-i18n="admin.barang.statusInactive">Nonaktif</option>
               </select>
             </div>
           </div>
 
           <div class="modal-footer">
-            <button type="button" id="cancel-barang-modal" class="btn btn-ghost">Batal</button>
-            <button type="submit" class="btn btn-primary">Simpan</button>
+            <button type="button" id="cancel-barang-modal" class="btn btn-ghost" data-i18n="admin.cancel">Batal</button>
+            <button type="submit" class="btn btn-primary" data-i18n="admin.save">Simpan</button>
           </div>
         </form>
       </div>
