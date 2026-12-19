@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use lessfile_core::models::{Announcement, SavedAddress};
 use lessfile_core::whatsapp::{
     build_whatsapp_url, format_whatsapp_message, normalize_wa_number, WhatsAppOrder,
     WhatsAppOrderItem,
@@ -10,7 +11,9 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Event, HtmlAnchorElement, HtmlButtonElement, HtmlImageElement, HtmlInputElement};
 
+use crate::api;
 use crate::bridge;
+use crate::customer::account::{self, AccountWidget};
 use crate::customer::bridge::{
     mount_maintenance_banner, record_customer_order, RecordOrderInput, RecordOrderOutcome,
 };
@@ -24,6 +27,7 @@ use crate::theme::ThemeState;
 struct CartState {
     base_path: String,
     data: Option<BusinessAndBranches>,
+    applied_voucher: Option<Announcement>,
 }
 
 #[derive(Clone)]
@@ -32,17 +36,21 @@ struct CartCtx {
     i18n: I18nState,
     theme: ThemeState,
     cart: CartStore,
+    acct: AccountWidget,
 }
 
 struct OrderPayload {
     branch_val: String,
     customer_name: String,
     customer_email: String,
+    delivery_address: String,
     order_type_key: String,
     payment_key: String,
     general_notes: String,
     items: Vec<CartItem>,
     subtotal: i64,
+    discount_idr: i64,
+    total_idr: i64,
     wa_text: String,
 }
 
@@ -129,6 +137,209 @@ fn set_btn_disabled(id: &str, disabled: bool) {
     }
 }
 
+fn set_voucher_feedback(message: &str, ok: bool) {
+    let Some(el) = dom::html_by_id("voucher-feedback") else {
+        return;
+    };
+    if message.is_empty() {
+        el.set_hidden(true);
+        el.set_text_content(Some(""));
+        return;
+    }
+    el.set_hidden(false);
+    el.set_text_content(Some(message));
+    el.set_class_name(if ok {
+        "lf-feedback is-success"
+    } else {
+        "lf-feedback"
+    });
+}
+
+fn compute_active_discount(ctx: &CartCtx, subtotal: i64) -> (Option<String>, i64) {
+    let maybe_ann = ctx.state.borrow().applied_voucher.clone();
+    let Some(ann) = maybe_ann else {
+        return (None, 0);
+    };
+    let user = storage::get_customer_session().map(|s| s.user);
+    let today = storage::iso_date_offset(0);
+    match ann.compute_discount(subtotal, user.as_ref(), &today) {
+        Ok(disc) if disc > 0 => (Some(ann.voucher_code), disc),
+        _ => (None, 0),
+    }
+}
+
+fn render_saved_addresses_picker(ctx: &CartCtx) {
+    let Some(wrap) = dom::html_by_id("saved-address-wrap") else {
+        return;
+    };
+    let Some(sel) = dom::select_by_id("saved-address-select") else {
+        return;
+    };
+    let addrs: Vec<SavedAddress> = storage::get_customer_session()
+        .map(|s| s.user.saved_addresses)
+        .unwrap_or_default();
+    if addrs.is_empty() {
+        wrap.set_hidden(true);
+        sel.set_inner_html("");
+        return;
+    }
+    wrap.set_hidden(false);
+    let prev = sel.value();
+    sel.set_inner_html("");
+    if let Ok(ph) = dom::create_el("option", "", Some(&ctx.i18n.t("cart.savedAddressPlaceholder"))) {
+        dom::set_attr(&ph, "value", "");
+        let _ = sel.append_child(&ph);
+    }
+    for addr in &addrs {
+        let label = if addr.label.is_empty() {
+            addr.address.clone()
+        } else {
+            format!("{} — {}", addr.label, addr.address)
+        };
+        if let Ok(opt) = dom::create_el("option", "", Some(&label)) {
+            dom::set_attr(&opt, "value", &addr.id);
+            let _ = sel.append_child(&opt);
+        }
+    }
+    if !prev.is_empty() && addrs.iter().any(|a| a.id == prev) {
+        sel.set_value(&prev);
+    } else if let Some(def) = addrs.iter().find(|a| a.is_default) {
+        sel.set_value(&def.id);
+    }
+}
+
+fn apply_selected_saved_address(ctx: &CartCtx, addr_id: &str) {
+    let Some(session) = storage::get_customer_session() else {
+        return;
+    };
+    let Some(addr) = session.user.saved_addresses.iter().find(|a| a.id == addr_id) else {
+        return;
+    };
+    if let Some(da) = dom::textarea_by_id("delivery-address") {
+        da.set_value(&addr.address);
+    }
+    if !addr.recipient.is_empty() {
+        if let Some(name_el) = dom::input_by_id("customer-name") {
+            name_el.set_value(&addr.recipient);
+        }
+    }
+    if !addr.branch.is_empty() {
+        let exists = ctx
+            .state
+            .borrow()
+            .data
+            .as_ref()
+            .map(|d| d.branches.iter().any(|b| b.name == addr.branch))
+            .unwrap_or(false);
+        if exists {
+            if let Some(b_el) = dom::select_by_id("branch-select") {
+                b_el.set_value(&addr.branch);
+                update_branch_address_preview(ctx);
+            }
+        }
+    }
+}
+
+async fn apply_voucher_code(ctx: CartCtx, raw_code: String, silent_if_empty: bool) {
+    let code = raw_code.trim().to_ascii_uppercase();
+    if code.is_empty() {
+        ctx.state.borrow_mut().applied_voucher = None;
+        storage::set_active_voucher_code("");
+        if let Some(rm) = dom::html_by_id("remove-voucher-btn") {
+            rm.set_hidden(true);
+        }
+        if silent_if_empty {
+            set_voucher_feedback("", false);
+        } else {
+            set_voucher_feedback(&ctx.i18n.t("voucher.notFound"), false);
+        }
+        render_cart_items(&ctx);
+        return;
+    }
+
+    let list = api::get_announcements(false)
+        .await
+        .unwrap_or_else(|_| ctx.acct.eligible_announcements());
+    let Some(found) = list
+        .into_iter()
+        .find(|a| a.voucher_code.trim().eq_ignore_ascii_case(&code))
+    else {
+        ctx.state.borrow_mut().applied_voucher = None;
+        storage::set_active_voucher_code("");
+        if let Some(rm) = dom::html_by_id("remove-voucher-btn") {
+            rm.set_hidden(true);
+        }
+        set_voucher_feedback(&ctx.i18n.t("voucher.notFound"), false);
+        render_cart_items(&ctx);
+        return;
+    };
+
+    let subtotal = ctx.cart.get_totals().subtotal;
+    let user = storage::get_customer_session().map(|s| s.user);
+    let today = storage::iso_date_offset(0);
+    match found.compute_discount(subtotal, user.as_ref(), &today) {
+        Ok(disc) => {
+            if let Some(inp) = dom::input_by_id("voucher-code-input") {
+                inp.set_value(&found.voucher_code);
+            }
+            if let Some(rm) = dom::html_by_id("remove-voucher-btn") {
+                rm.set_hidden(false);
+            }
+            storage::set_active_voucher_code(&found.voucher_code);
+            let msg = ctx.i18n.t_vars(
+                "voucher.applied",
+                &[
+                    ("code", &found.voucher_code),
+                    ("discount", &ctx.i18n.format_idr(disc)),
+                ],
+            );
+            ctx.state.borrow_mut().applied_voucher = Some(found);
+            set_voucher_feedback(&msg, true);
+        }
+        Err("expired") => {
+            ctx.state.borrow_mut().applied_voucher = None;
+            storage::set_active_voucher_code("");
+            if let Some(rm) = dom::html_by_id("remove-voucher-btn") {
+                rm.set_hidden(true);
+            }
+            set_voucher_feedback(&ctx.i18n.t("voucher.expired"), false);
+        }
+        Err("not_eligible") => {
+            ctx.state.borrow_mut().applied_voucher = None;
+            storage::set_active_voucher_code("");
+            if let Some(rm) = dom::html_by_id("remove-voucher-btn") {
+                rm.set_hidden(true);
+            }
+            set_voucher_feedback(&ctx.i18n.t("voucher.notEligible"), false);
+        }
+        Err("min_order") => {
+            // Keep selected voucher saved so it auto-applies cleanly once cart hits min_order.
+            ctx.state.borrow_mut().applied_voucher = Some(found.clone());
+            storage::set_active_voucher_code(&found.voucher_code);
+            if let Some(rm) = dom::html_by_id("remove-voucher-btn") {
+                rm.set_hidden(false);
+            }
+            let msg = ctx.i18n.t_vars(
+                "voucher.minOrder",
+                &[
+                    ("min", &ctx.i18n.format_idr(found.min_order)),
+                    ("code", &found.voucher_code),
+                ],
+            );
+            set_voucher_feedback(&msg, false);
+        }
+        Err(_) => {
+            ctx.state.borrow_mut().applied_voucher = None;
+            storage::set_active_voucher_code("");
+            if let Some(rm) = dom::html_by_id("remove-voucher-btn") {
+                rm.set_hidden(true);
+            }
+            set_voucher_feedback(&ctx.i18n.t("voucher.notFound"), false);
+        }
+    }
+    render_cart_items(&ctx);
+}
+
 fn render_cart_items(ctx: &CartCtx) {
     let Some(container) = dom::by_id("cart-items-container") else {
         return;
@@ -136,6 +347,8 @@ fn render_cart_items(ctx: &CartCtx) {
     let clear_btn = dom::html_by_id("clear-cart-btn");
     let items = ctx.cart.get_items();
     let totals = ctx.cart.get_totals();
+    let (_, discount) = compute_active_discount(ctx, totals.subtotal);
+    let final_total = (totals.subtotal - discount).max(0);
 
     if let Some(el) = dom::by_id("summary-count") {
         el.set_text_content(Some(&totals.total_items.to_string()));
@@ -143,8 +356,14 @@ fn render_cart_items(ctx: &CartCtx) {
     if let Some(el) = dom::by_id("summary-subtotal") {
         el.set_text_content(Some(&ctx.i18n.format_idr(totals.subtotal)));
     }
+    if let Some(row) = dom::html_by_id("summary-discount-row") {
+        row.set_hidden(discount <= 0);
+    }
+    if let Some(el) = dom::by_id("summary-discount") {
+        el.set_text_content(Some(&format!("-{}", ctx.i18n.format_idr(discount))));
+    }
     if let Some(el) = dom::by_id("summary-total") {
-        el.set_text_content(Some(&ctx.i18n.format_idr(totals.subtotal)));
+        el.set_text_content(Some(&ctx.i18n.format_idr(final_total)));
     }
 
     container.set_inner_html("");
@@ -337,6 +556,9 @@ fn get_validated_order_payload(ctx: &CartCtx) -> Option<OrderPayload> {
     let customer_email = dom::input_by_id("customer-email")
         .map(|i| i.value().trim().to_string())
         .unwrap_or_default();
+    let delivery_address = dom::textarea_by_id("delivery-address")
+        .map(|t| t.value().trim().to_string())
+        .unwrap_or_default();
     let order_type_key = dom::qs(r#"input[name="orderType"]:checked"#)
         .and_then(|e| e.dyn_into::<HtmlInputElement>().ok())
         .map(|i| i.value())
@@ -389,14 +611,24 @@ fn get_validated_order_payload(ctx: &CartCtx) -> Option<OrderPayload> {
         })
         .collect();
 
+    let (voucher_code, discount_idr) = compute_active_discount(ctx, totals.subtotal);
+    let total_idr = (totals.subtotal - discount_idr).max(0);
+
     let order = WhatsAppOrder {
         branch_name: &branch_val,
         branch_address: branch_addr.as_deref(),
         customer_name: Some(&customer_name),
+        delivery_address: if delivery_address.is_empty() {
+            None
+        } else {
+            Some(&delivery_address)
+        },
         order_type_key: &order_type_key,
         payment_method_key: Some(&payment_key),
         items: &wa_items,
         subtotal: totals.subtotal,
+        voucher_code: voucher_code.as_deref(),
+        discount_idr,
         general_notes: if general_notes.is_empty() {
             None
         } else {
@@ -410,11 +642,14 @@ fn get_validated_order_payload(ctx: &CartCtx) -> Option<OrderPayload> {
         branch_val,
         customer_name,
         customer_email,
+        delivery_address,
         order_type_key,
         payment_key,
         general_notes,
         items,
         subtotal: totals.subtotal,
+        discount_idr,
+        total_idr,
         wa_text,
     })
 }
@@ -455,29 +690,65 @@ fn render_order_success_feedback(ctx: &CartCtx, tx_id: &str, wa_url: &str) {
 
 fn prefill_cart_profile(ctx: &CartCtx) {
     let saved = storage::get_saved_user_profile();
+    let session_user = storage::get_customer_session().map(|s| s.user);
+    let default_addr = session_user.as_ref().and_then(|u| {
+        u.saved_addresses
+            .iter()
+            .find(|a| a.is_default)
+            .or_else(|| u.saved_addresses.first())
+    });
+
+    let pref_branch = default_addr
+        .map(|a| a.branch.clone())
+        .filter(|b| !b.is_empty())
+        .or_else(|| session_user.as_ref().map(|u| u.branch.clone()).filter(|b| !b.is_empty()))
+        .unwrap_or_else(|| saved.branch.clone());
+    let pref_name = default_addr
+        .map(|a| a.recipient.clone())
+        .filter(|n| !n.is_empty())
+        .or_else(|| session_user.as_ref().map(|u| u.name.clone()).filter(|n| !n.is_empty()))
+        .unwrap_or_else(|| saved.name.clone());
+    let pref_email = session_user
+        .as_ref()
+        .map(|u| u.email.clone())
+        .filter(|e| !e.is_empty())
+        .unwrap_or_else(|| saved.email.clone());
+    let pref_addr = default_addr
+        .map(|a| a.address.clone())
+        .filter(|a| !a.is_empty())
+        .or_else(|| session_user.as_ref().map(|u| u.address.clone()).filter(|a| !a.is_empty()))
+        .unwrap_or_else(|| saved.address.clone());
+
+    render_saved_addresses_picker(ctx);
+
     if let Some(branch_el) = dom::select_by_id("branch-select") {
-        if branch_el.value().is_empty() && !saved.branch.is_empty() {
+        if branch_el.value().is_empty() && !pref_branch.is_empty() {
             let exists = ctx
                 .state
                 .borrow()
                 .data
                 .as_ref()
-                .map(|d| d.branches.iter().any(|b| b.name == saved.branch))
+                .map(|d| d.branches.iter().any(|b| b.name == pref_branch))
                 .unwrap_or(false);
             if exists {
-                branch_el.set_value(&saved.branch);
+                branch_el.set_value(&pref_branch);
             }
             update_branch_address_preview(ctx);
         }
     }
     if let Some(name_el) = dom::input_by_id("customer-name") {
-        if name_el.value().is_empty() && !saved.name.is_empty() {
-            name_el.set_value(&saved.name);
+        if name_el.value().is_empty() && !pref_name.is_empty() {
+            name_el.set_value(&pref_name);
         }
     }
     if let Some(email_el) = dom::input_by_id("customer-email") {
-        if email_el.value().is_empty() && !saved.email.is_empty() {
-            email_el.set_value(&saved.email);
+        if email_el.value().is_empty() && !pref_email.is_empty() {
+            email_el.set_value(&pref_email);
+        }
+    }
+    if let Some(addr_el) = dom::textarea_by_id("delivery-address") {
+        if addr_el.value().is_empty() && !pref_addr.is_empty() {
+            addr_el.set_value(&pref_addr);
         }
     }
 }
@@ -519,17 +790,32 @@ async fn submit_order(ctx: CartCtx, open_whatsapp: bool) {
     let _ = wa_num;
     let wa_url = build_whatsapp_url(&wa_raw, &payload.wa_text);
 
+    let notes_with_voucher = {
+        let (v_code, disc) = compute_active_discount(&ctx, payload.subtotal);
+        if let Some(code) = v_code {
+            let tag = format!("[Voucher {code} -{}]", ctx.i18n.format_idr(disc));
+            if payload.general_notes.is_empty() {
+                tag
+            } else {
+                format!("{} {tag}", payload.general_notes)
+            }
+        } else {
+            payload.general_notes.clone()
+        }
+    };
+    let _ = payload.discount_idr;
+
     let rec_res = record_customer_order(RecordOrderInput {
         customer_name: payload.customer_name,
         customer_email: payload.customer_email,
         phone: String::new(),
-        address: String::new(),
+        address: payload.delivery_address,
         branch: payload.branch_val,
         order_type: payload.order_type_key,
         payment_method: payload.payment_key,
-        general_notes: payload.general_notes,
+        general_notes: notes_with_voucher,
         items: payload.items,
-        subtotal: payload.subtotal,
+        subtotal: payload.total_idr,
     })
     .await;
 
@@ -538,6 +824,15 @@ async fn submit_order(ctx: CartCtx, open_whatsapp: bool) {
             set_feedback(&ctx.i18n.t("cart.orderBlocked"), "error");
         }
         Ok(RecordOrderOutcome::Success { transaction }) => {
+            ctx.state.borrow_mut().applied_voucher = None;
+            storage::set_active_voucher_code("");
+            if let Some(inp) = dom::input_by_id("voucher-code-input") {
+                inp.set_value("");
+            }
+            if let Some(rm) = dom::html_by_id("remove-voucher-btn") {
+                rm.set_hidden(true);
+            }
+            set_voucher_feedback("", false);
             ctx.cart.clear();
             render_order_success_feedback(&ctx, &transaction.id, &wa_url);
             if open_whatsapp {
@@ -559,6 +854,7 @@ pub async fn boot(base_path: String) {
     let theme = ThemeState::new_customer();
     let cart = CartStore::new();
 
+    let acct = account::mount_account_controls(i18n.clone(), "../".to_string());
     i18n.mount_toggle("#lang-toggle");
     theme.mount_toggle("[data-theme-toggle]", &i18n);
     i18n.apply_static_translations();
@@ -568,11 +864,81 @@ pub async fn boot(base_path: String) {
         state: Rc::new(RefCell::new(CartState {
             base_path: base_path.clone(),
             data: None,
+            applied_voucher: None,
         })),
         i18n: i18n.clone(),
         theme: theme.clone(),
         cart: cart.clone(),
+        acct: acct.clone(),
     };
+
+    {
+        let ctx_v = ctx.clone();
+        acct.set_voucher_apply_handler(move |code: String| {
+            if let Some(inp) = dom::input_by_id("voucher-code-input") {
+                inp.set_value(&code);
+            }
+            let ctx_in = ctx_v.clone();
+            spawn_local(async move {
+                apply_voucher_code(ctx_in, code, false).await;
+            });
+        });
+    }
+
+    {
+        let ctx_a = ctx.clone();
+        acct.on_change(move || {
+            prefill_cart_profile(&ctx_a);
+            let active = storage::get_active_voucher_code();
+            if !active.is_empty() && ctx_a.state.borrow().applied_voucher.is_none() {
+                let ctx_in = ctx_a.clone();
+                spawn_local(async move {
+                    apply_voucher_code(ctx_in, active, true).await;
+                });
+            }
+        });
+    }
+
+    if let Some(sel_addr) = dom::by_id("saved-address-select") {
+        let ctx_c = ctx.clone();
+        dom::add_listener(&sel_addr, "change", move |_: Event| {
+            let val = dom::select_by_id("saved-address-select")
+                .map(|s| s.value())
+                .unwrap_or_default();
+            if !val.is_empty() {
+                apply_selected_saved_address(&ctx_c, &val);
+            }
+        });
+    }
+
+    if let Some(apply_btn) = dom::by_id("apply-voucher-btn") {
+        let ctx_c = ctx.clone();
+        dom::add_listener(&apply_btn, "click", move |_: Event| {
+            let code = dom::input_by_id("voucher-code-input")
+                .map(|i| i.value())
+                .unwrap_or_default();
+            let ctx_in = ctx_c.clone();
+            spawn_local(async move {
+                apply_voucher_code(ctx_in, code, false).await;
+            });
+        });
+    }
+
+    if let Some(rm_btn) = dom::by_id("remove-voucher-btn") {
+        let ctx_c = ctx.clone();
+        dom::add_listener(&rm_btn, "click", move |_: Event| {
+            ctx_c.state.borrow_mut().applied_voucher = None;
+            storage::set_active_voucher_code("");
+            if let Some(inp) = dom::input_by_id("voucher-code-input") {
+                inp.set_value("");
+            }
+            if let Some(rm) = dom::html_by_id("remove-voucher-btn") {
+                rm.set_hidden(true);
+            }
+            set_voucher_feedback(&ctx_c.i18n.t("voucher.removed"), true);
+            render_cart_items(&ctx_c);
+        });
+    }
 
     if let Some(sel) = dom::by_id("branch-select") {
         let ctx_c = ctx.clone();
@@ -659,6 +1025,10 @@ pub async fn boot(base_path: String) {
             ctx.state.borrow_mut().data = Some(data);
             render_all(&ctx);
             prefill_cart_profile(&ctx);
+            let active_code = storage::get_active_voucher_code();
+            if !active_code.is_empty() {
+                apply_voucher_code(ctx.clone(), active_code, true).await;
+            }
             mount_maintenance_banner(&ctx.i18n).await;
         }
         Err(err) => {

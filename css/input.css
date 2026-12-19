@@ -4,27 +4,27 @@
 @source "../user";
 @source "../js";
 
-/* Astryx / Colors · Light */
+/* Chicken LessFille Solo / Colors · Light (Kuning-Merah) */
 @theme static {
-  --color-accent: #FF2C2C;
-  --color-accent-hover: #DC1F1F;
-  --color-accent-muted: #FFF1F1;
+  --color-accent: #C81922;
+  --color-accent-hover: #A31119;
+  --color-accent-muted: #FDECEC;
   --color-on-accent: #FFFFFF;
-  --color-bg-body: #F1F4F7;
+  --color-bg-body: #FFFDF7;
   --color-bg-surface: #FFFFFF;
   --color-bg-card: #FFFFFF;
   --color-bg-popover: #FFFFFF;
-  --color-bg-muted: #E6ECF1;
-  --color-bg-inverted: #0A1317;
-  --color-text-primary: #0A1317;
-  --color-text-secondary: #4E606F;
-  --color-text-disabled: #A4B0BC;
-  --color-text-accent: #D61F1F;
-  --color-border-default: #D2DBD8;
-  --color-border-subtle: #E3EAE8;
-  --color-success: #0D8626;
-  --color-warning: #E2A400;
-  --color-error: #AA071E;
+  --color-bg-muted: #FDF3D0;
+  --color-bg-inverted: #1F140E;
+  --color-text-primary: #1F140E;
+  --color-text-secondary: #5D4B3E;
+  --color-text-disabled: #9B8A79;
+  --color-text-accent: #B0141C;
+  --color-border-default: #E5D6B3;
+  --color-border-subtle: #F1E8CE;
+  --color-success: #0F6E2A;
+  --color-warning: #8A5300;
+  --color-error: #A61C12;
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 

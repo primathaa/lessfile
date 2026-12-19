@@ -14,8 +14,8 @@ use crate::{api, bridge, dom, storage};
 
 const PAGE_SIZE: usize = 20;
 const PIE_COLORS: &[&str] = &[
-    "#16587B", "#84B3CE", "#116339", "#C9820A", "#A61C12", "#6B4E9B", "#1F8A9C", "#5B6E7D",
-    "#D96B27", "#3A7CA5",
+    "#C81922", "#F5B400", "#116339", "#A61C12", "#D96B27", "#6B4E9B", "#8A5300", "#5B6E7D",
+    "#EF3B43", "#DDA100",
 ];
 
 struct UangState {
@@ -191,13 +191,13 @@ fn render_uang(shell: &AdminShell, state_rc: &Rc<RefCell<UangState>>) {
                 {
                     "label": shell.i18n.t("admin.uang.chartIn"),
                     "data": wk_in,
-                    "backgroundColor": "#16587B",
+                    "backgroundColor": "#C81922",
                     "borderRadius": 6
                 },
                 {
                     "label": shell.i18n.t("admin.uang.chartOut"),
                     "data": wk_out,
-                    "backgroundColor": "#84B3CE",
+                    "backgroundColor": "#F5B400",
                     "borderRadius": 6
                 }
             ]

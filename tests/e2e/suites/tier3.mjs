@@ -356,7 +356,7 @@ export function getTier3Tests() {
     }
   }, { timeoutMs: 150000 });
 
-  // ---- Automated /ui-ux-pro-max Matrix across all 8 Admin Pages ----
+  // ---- Automated /ui-ux-pro-max Matrix across all 9 Admin Pages ----
   const adminPages = [
     ["index.html", false],
     ["home.html", true],
@@ -364,6 +364,7 @@ export function getTier3Tests() {
     ["uang.html", true],
     ["jam.html", true],
     ["user.html", true],
+    ["pengumuman.html", true],
     ["pengaturan.html", true],
     ["audit.html", true],
   ];

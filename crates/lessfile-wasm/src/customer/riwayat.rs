@@ -7,6 +7,7 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::Event;
 
 use crate::api;
+use crate::customer::account;
 use crate::customer::bridge::mount_maintenance_banner;
 use crate::dom;
 use crate::i18n::I18nState;
@@ -168,13 +169,22 @@ pub async fn boot(_base_path: String) {
     i18n.apply_static_translations();
     theme.sync_buttons(&i18n);
 
+    let acct = account::mount_account_controls(i18n.clone(), "../".to_string());
     let saved = storage::get_saved_user_profile();
+    let session_email = storage::get_customer_session()
+        .map(|s| s.user.email)
+        .unwrap_or_default();
+    let prefill_email = if !session_email.is_empty() {
+        session_email
+    } else {
+        saved.email
+    };
     let email_input = dom::input_by_id("history-email-input");
     let mut initial_filter = String::new();
     if let Some(ref inp) = email_input {
-        if !saved.email.is_empty() {
-            inp.set_value(&saved.email);
-            initial_filter = saved.email;
+        if !prefill_email.is_empty() {
+            inp.set_value(&prefill_email);
+            initial_filter = prefill_email;
         }
     }
 
@@ -186,6 +196,24 @@ pub async fn boot(_base_path: String) {
         i18n: i18n.clone(),
         theme: theme.clone(),
     };
+
+    {
+        let ctx_a = ctx.clone();
+        let inp_a = email_input.clone();
+        acct.on_change(move || {
+            if let Some(sess) = storage::get_customer_session() {
+                let mut st = ctx_a.state.borrow_mut();
+                if st.email_filter.is_empty() {
+                    st.email_filter = sess.user.email.clone();
+                    if let Some(ref inp) = inp_a {
+                        inp.set_value(&sess.user.email);
+                    }
+                    drop(st);
+                    render_history(&ctx_a);
+                }
+            }
+        });
+    }
 
     if let Some(form) = dom::by_id("history-filter-form") {
         let ctx_c = ctx.clone();

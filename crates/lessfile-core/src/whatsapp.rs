@@ -25,10 +25,13 @@ pub struct WhatsAppOrder<'a> {
     pub branch_name: &'a str,
     pub branch_address: Option<&'a str>,
     pub customer_name: Option<&'a str>,
+    pub delivery_address: Option<&'a str>,
     pub order_type_key: &'a str,
     pub payment_method_key: Option<&'a str>,
     pub items: &'a [WhatsAppOrderItem<'a>],
     pub subtotal: i64,
+    pub voucher_code: Option<&'a str>,
+    pub discount_idr: i64,
     pub general_notes: Option<&'a str>,
 }
 
@@ -46,6 +49,14 @@ pub fn format_whatsapp_message(order: &WhatsAppOrder<'_>, dict: &I18nDict, lang:
 
     if let Some(name) = order.customer_name.map(str::trim).filter(|s| !s.is_empty()) {
         lines.push(format!("{}: {}", dict.t(lang, "cart.waCustomer", &[]), name));
+    }
+
+    if let Some(addr) = order.delivery_address.map(str::trim).filter(|s| !s.is_empty()) {
+        let lbl = match lang {
+            Lang::En => "Delivery Address",
+            Lang::Id => "Alamat Pengantaran",
+        };
+        lines.push(format!("{lbl}: {addr}"));
     }
 
     lines.push(format!(
@@ -93,10 +104,22 @@ pub fn format_whatsapp_message(order: &WhatsAppOrder<'_>, dict: &I18nDict, lang:
     }
 
     lines.push(String::new());
+    let discount = order.discount_idr.max(0).min(order.subtotal.max(0));
+    if discount > 0 {
+        if let Some(code) = order.voucher_code.map(str::trim).filter(|s| !s.is_empty()) {
+            let (disc_lbl, sub_lbl) = match lang {
+                Lang::En => ("Voucher Discount", "Subtotal"),
+                Lang::Id => ("Diskon Voucher", "Subtotal"),
+            };
+            lines.push(format!("{sub_lbl}: {}", format_idr(order.subtotal, lang)));
+            lines.push(format!("{disc_lbl} ({code}): -{}", format_idr(discount, lang)));
+        }
+    }
+    let final_total = order.subtotal.saturating_sub(discount);
     lines.push(format!(
         "{}: {}",
         dict.t(lang, "cart.waTotal", &[]),
-        format_idr(order.subtotal, lang)
+        format_idr(final_total, lang)
     ));
 
     if let Some(note) = order.general_notes.map(str::trim).filter(|s| !s.is_empty()) {
@@ -164,10 +187,13 @@ mod tests {
             branch_name: "LessFille 1 – Colomadu",
             branch_address: Some("Ruko Harlin"),
             customer_name: Some("Budi"),
+            delivery_address: Some("Jl. Adi Sumarmo 18"),
             order_type_key: "takeAway",
             payment_method_key: Some("paymentCash"),
             items: &items,
             subtotal: 60000,
+            voucher_code: None,
+            discount_idr: 0,
             general_notes: Some("cepat ya"),
         };
         let msg_id = format_whatsapp_message(&order, &dict, Lang::Id);
@@ -200,10 +226,13 @@ mod tests {
             branch_name: "LessFille 1 – Colomadu",
             branch_address: None,
             customer_name: None,
+            delivery_address: None,
             order_type_key: "takeAway",
             payment_method_key: None,
             items: &items,
             subtotal: i64::MAX,
+            voucher_code: None,
+            discount_idr: 0,
             general_notes: None,
         };
         let msg = format_whatsapp_message(&order, &dict, Lang::Id);

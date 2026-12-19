@@ -16,7 +16,8 @@ const SHEET_SCHEMAS = {
   Products: ["id", "code", "name", "category", "variant", "price", "stock", "status", "updated_at"],
   Transactions: ["id", "timestamp", "user_name", "user_email", "description", "category", "type", "amount", "status", "branch"],
   Schedules: ["id", "date", "shift", "start_time", "end_time", "duration_hours", "staff", "branch", "active"],
-  Users: ["id", "name", "email", "phone", "address", "branch", "status", "last_login"],
+  Users: ["id", "name", "email", "username", "password_hash", "phone", "address", "saved_addresses", "branch", "status", "last_login"],
+  Announcements: ["id", "title", "message", "category", "audience", "target_emails", "voucher_code", "discount_type", "discount_value", "min_order", "expires_at", "active", "created_at", "created_by"],
   Settings: ["key", "value"],
   AuditLog: ["id", "timestamp", "admin", "action", "target", "status", "details"],
 };
@@ -218,6 +219,121 @@ function doPost(e) {
       return jsonResponse({ item: user });
     }
 
+    if (endpoint === "/announcements" && method === "GET") {
+      return jsonResponse({ items: readRows(ss, "Announcements") });
+    }
+    if (endpoint === "/auth/user/register" && method === "POST") {
+      const users = readRows(ss, "Users");
+      const name = String(body.name || "").trim();
+      const username = String(body.username || "").trim().replace(/^@/, "").toLowerCase();
+      const email = String(body.email || "").trim().toLowerCase();
+      const password = String(body.password || "");
+      if (!name || !username || !email || email.indexOf("@") < 0) {
+        return jsonResponse({ error: "Nama, username, dan email valid wajib diisi", code: 400 });
+      }
+      if (password.length < 6) return jsonResponse({ error: "Password minimal 6 karakter", code: 400 });
+      if (users.some((u) => String(u.username || "").toLowerCase() === username)) {
+        return jsonResponse({ error: "Username sudah digunakan", code: 409 });
+      }
+      const nowIso = new Date().toISOString();
+      const pwdHash = sha256Hex(password);
+      const savedAddrs = body.address
+        ? [{ id: "ADR-" + String(Date.now()).slice(-5), label: "Utama", recipient: name, phone: body.phone || "", address: body.address, branch: body.branch || "", is_default: true }]
+        : [];
+      let idx = users.findIndex((u) => String(u.email || "").toLowerCase() === email);
+      let user;
+      if (idx >= 0) {
+        if (users[idx].password_hash) return jsonResponse({ error: "Email sudah terdaftar", code: 409 });
+        if (users[idx].status === "Blocked") return jsonResponse({ error: "Akun user diblokir", code: 403 });
+        users[idx].name = name;
+        users[idx].username = username;
+        users[idx].password_hash = pwdHash;
+        users[idx].phone = body.phone || users[idx].phone || "";
+        users[idx].address = body.address || users[idx].address || "";
+        users[idx].branch = body.branch || users[idx].branch || "";
+        users[idx].saved_addresses = JSON.stringify(savedAddrs);
+        users[idx].last_login = nowIso;
+        user = Object.assign({}, users[idx]);
+      } else {
+        user = {
+          id: "USR-" + String(Date.now()).slice(-5),
+          name: name,
+          email: email,
+          username: username,
+          password_hash: pwdHash,
+          phone: body.phone || "",
+          address: body.address || "",
+          saved_addresses: JSON.stringify(savedAddrs),
+          branch: body.branch || "",
+          status: "Aktif",
+          last_login: nowIso,
+        };
+        users.unshift(user);
+      }
+      writeAllRows(ss, "Users", users);
+      const anns = readRows(ss, "Announcements");
+      const exp = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      anns.unshift({
+        id: "ANN-" + String(Date.now()).slice(-6),
+        title: (users.length <= 10 ? "Selamat @" + username + "! Member Awal LessFille" : "Selamat Datang @" + username + "!"),
+        message: "Terima kasih sudah bergabung di Chicken LessFille Solo. Pakai voucher WELCOME5K sebelum hangus untuk potongan Rp 5.000!",
+        category: "milestone",
+        audience: "specific",
+        target_emails: email,
+        voucher_code: "WELCOME5K",
+        discount_type: "fixed",
+        discount_value: 5000,
+        min_order: 15000,
+        expires_at: exp,
+        active: true,
+        created_at: nowIso,
+        created_by: "system",
+      });
+      writeAllRows(ss, "Announcements", anns);
+      const pubUser = Object.assign({}, user, { password_hash: "", saved_addresses: savedAddrs });
+      const tok = "lfu_" + Utilities.base64EncodeWebSafe(email + ":" + Date.now()).replace(/=+$/, "");
+      return jsonResponse({ token: tok, user: pubUser });
+    }
+    if (endpoint === "/auth/user/login" && method === "POST") {
+      const users = readRows(ss, "Users");
+      const ident = String(body.identifier || body.email || "").trim().replace(/^@/, "").toLowerCase();
+      const pwdHash = sha256Hex(String(body.password || ""));
+      const idx = users.findIndex((u) => String(u.email || "").toLowerCase() === ident || String(u.username || "").toLowerCase() === ident);
+      if (idx < 0 || !users[idx].password_hash || users[idx].password_hash !== pwdHash) {
+        return jsonResponse({ error: "Akun atau password salah", code: 401 });
+      }
+      if (users[idx].status === "Blocked") return jsonResponse({ error: "Akun user diblokir", code: 403 });
+      users[idx].last_login = new Date().toISOString();
+      writeAllRows(ss, "Users", users);
+      const pubUser = Object.assign({}, users[idx], { password_hash: "" });
+      const tok = "lfu_" + Utilities.base64EncodeWebSafe(pubUser.email + ":" + Date.now()).replace(/=+$/, "");
+      return jsonResponse({ token: tok, user: pubUser });
+    }
+    if (endpoint === "/auth/user/profile" && method === "PUT") {
+      const users = readRows(ss, "Users");
+      const email = String(body.email || "").trim().toLowerCase();
+      const idx = users.findIndex((u) => String(u.email || "").toLowerCase() === email);
+      if (idx < 0) return jsonResponse({ error: "Akun user tidak ditemukan", code: 404 });
+      if (users[idx].status === "Blocked") return jsonResponse({ error: "Akun user diblokir", code: 403 });
+      if (body.username !== undefined) {
+        const cleanU = String(body.username).trim().replace(/^@/, "").toLowerCase();
+        if (cleanU && users.some((u, i) => i !== idx && String(u.username || "").toLowerCase() === cleanU)) {
+          return jsonResponse({ error: "Username sudah digunakan", code: 409 });
+        }
+        users[idx].username = cleanU;
+      }
+      if (body.name) users[idx].name = String(body.name).trim();
+      if (body.phone !== undefined) users[idx].phone = String(body.phone).trim();
+      if (body.address !== undefined) users[idx].address = String(body.address).trim();
+      if (body.branch !== undefined) users[idx].branch = String(body.branch).trim();
+      if (body.saved_addresses !== undefined) {
+        users[idx].saved_addresses = typeof body.saved_addresses === "string" ? body.saved_addresses : JSON.stringify(body.saved_addresses);
+      }
+      users[idx].last_login = new Date().toISOString();
+      writeAllRows(ss, "Users", users);
+      return jsonResponse({ user: Object.assign({}, users[idx], { password_hash: "" }) });
+    }
+
     // Protected Admin Endpoints
     const admin = verifyToken(ss, token);
     if (!admin) return jsonResponse({ error: "Sesi berakhir atau tidak terautentikasi", code: 401 });
@@ -400,9 +516,52 @@ function doPost(e) {
       return jsonResponse({ dump: dump });
     }
 
+    if (endpoint === "/announcements" && method === "POST") {
+      const rows = readRows(ss, "Announcements");
+      const item = Object.assign({
+        id: "ANN-" + String(Date.now()).slice(-6),
+        category: "info",
+        audience: "all",
+        target_emails: "",
+        voucher_code: "",
+        discount_type: "fixed",
+        discount_value: 0,
+        min_order: 0,
+        expires_at: "",
+        active: true,
+        created_at: new Date().toISOString(),
+        created_by: admin.email,
+      }, body);
+      item.voucher_code = String(item.voucher_code || "").trim().toUpperCase();
+      item.target_emails = String(item.target_emails || "").trim().toLowerCase();
+      rows.unshift(item);
+      writeAllRows(ss, "Announcements", rows);
+      appendAudit(ss, admin.email, "CREATE", "Announcements:" + item.id, "SUCCESS", item.title || "");
+      return jsonResponse({ item: item });
+    }
+    if (endpoint.indexOf("/announcements/") === 0) {
+      const id = decodeURIComponent(endpoint.slice("/announcements/".length));
+      const rows = readRows(ss, "Announcements");
+      const idx = rows.findIndex((r) => String(r.id) === id);
+      if (method === "PUT") {
+        if (idx < 0) return jsonResponse({ error: "Not found", code: 404 });
+        rows[idx] = Object.assign({}, rows[idx], body, { id: id });
+        rows[idx].voucher_code = String(rows[idx].voucher_code || "").trim().toUpperCase();
+        rows[idx].target_emails = String(rows[idx].target_emails || "").trim().toLowerCase();
+        writeAllRows(ss, "Announcements", rows);
+        appendAudit(ss, admin.email, "UPDATE", "Announcements:" + id, "SUCCESS", rows[idx].title || "");
+        return jsonResponse({ item: rows[idx] });
+      }
+      if (method === "DELETE") {
+        writeAllRows(ss, "Announcements", rows.filter((r) => String(r.id) !== id));
+        appendAudit(ss, admin.email, "DELETE", "Announcements:" + id, "SUCCESS", id);
+        return jsonResponse({ ok: true });
+      }
+    }
+
     if (endpoint === "/reset" && method === "POST") {
       if (body.confirm !== "RESET") return jsonResponse({ error: "Invalid confirm", code: 400 });
-      ["Products", "Transactions", "Schedules", "Users", "AuditLog"].forEach((s) => writeAllRows(ss, s, []));
+      ["Products", "Transactions", "Schedules", "Users", "Announcements", "AuditLog"].forEach((s) => writeAllRows(ss, s, []));
       appendAudit(ss, admin.email, "RESET", "AllSheets", "SUCCESS", "Hard reset data");
       return jsonResponse({ ok: true });
     }

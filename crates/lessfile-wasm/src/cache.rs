@@ -5,7 +5,9 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
-use lessfile_core::models::{OrderItemPayload, Product, Schedule, Settings, Transaction, User};
+use lessfile_core::models::{
+    Announcement, OrderItemPayload, Product, Schedule, Settings, Transaction, User,
+};
 use lessfile_core::normalize_menu_code;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -22,10 +24,11 @@ pub enum CacheResource {
     Settings,
     Audit,
     SiteData,
+    Announcements,
 }
 
 impl CacheResource {
-    pub const ALL: [CacheResource; 7] = [
+    pub const ALL: [CacheResource; 8] = [
         CacheResource::Products,
         CacheResource::Transactions,
         CacheResource::Schedules,
@@ -33,6 +36,7 @@ impl CacheResource {
         CacheResource::Settings,
         CacheResource::Audit,
         CacheResource::SiteData,
+        CacheResource::Announcements,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -44,6 +48,7 @@ impl CacheResource {
             CacheResource::Settings => "settings",
             CacheResource::Audit => "audit",
             CacheResource::SiteData => "site_data",
+            CacheResource::Announcements => "announcements",
         }
     }
 
@@ -56,6 +61,7 @@ impl CacheResource {
             CacheResource::Schedules => (45_000.0, 300_000.0),
             CacheResource::Users => (45_000.0, 300_000.0),
             CacheResource::Audit => (20_000.0, 120_000.0),
+            CacheResource::Announcements => (30_000.0, 180_000.0),
         }
     }
 }
@@ -422,6 +428,37 @@ where
     outcome
 }
 
+pub fn apply_announcement_created(base_hash: &str, ann: &Announcement, now_ms: f64) {
+    let mut list = read_cached::<Vec<Announcement>>(base_hash, CacheResource::Announcements, now_ms)
+        .map(|(v, _)| v)
+        .unwrap_or_default();
+    list.retain(|a| a.id != ann.id);
+    list.insert(0, ann.clone());
+    write_cached(base_hash, CacheResource::Announcements, &list, now_ms);
+}
+
+pub fn apply_announcement_updated(base_hash: &str, ann: &Announcement, now_ms: f64) {
+    if let Some((mut list, _)) =
+        read_cached::<Vec<Announcement>>(base_hash, CacheResource::Announcements, now_ms)
+    {
+        if let Some(slot) = list.iter_mut().find(|a| a.id == ann.id) {
+            *slot = ann.clone();
+        } else {
+            list.insert(0, ann.clone());
+        }
+        write_cached(base_hash, CacheResource::Announcements, &list, now_ms);
+    }
+}
+
+pub fn apply_announcement_deleted(base_hash: &str, id: &str, now_ms: f64) {
+    if let Some((mut list, _)) =
+        read_cached::<Vec<Announcement>>(base_hash, CacheResource::Announcements, now_ms)
+    {
+        list.retain(|a| a.id != id);
+        write_cached(base_hash, CacheResource::Announcements, &list, now_ms);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,8 +557,11 @@ mod tests {
             id: "USR-1".to_string(),
             name: "Budi".to_string(),
             email: "budi@example.com".to_string(),
+            username: "budi".to_string(),
+            password_hash: String::new(),
             phone: "081".to_string(),
             address: "Solo".to_string(),
+            saved_addresses: Vec::new(),
             branch: "Colomadu".to_string(),
             status: "Aktif".to_string(),
             last_login: "now".to_string(),

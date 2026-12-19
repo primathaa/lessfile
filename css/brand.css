@@ -1,0 +1,585 @@
+/* Chicken LessFille Solo — Kuning-Merah Brand Tokens & Member/Notification UI */
+:root {
+  --color-accent: #C81922;
+  --color-accent-hover: #A31119;
+  --color-accent-muted: #FDECEC;
+  --color-on-accent: #FFFFFF;
+  --color-brand-yellow: #F5B400;
+  --color-brand-yellow-hover: #DDA100;
+  --color-brand-yellow-soft: #FFF5CC;
+  --color-on-yellow: #1C1304;
+  --color-bg-body: #FFFDF7;
+  --color-bg-surface: #FFFFFF;
+  --color-bg-card: #FFFFFF;
+  --color-bg-popover: #FFFFFF;
+  --color-bg-muted: #FDF3D0;
+  --color-bg-inverted: #1F140E;
+  --color-text-primary: #1F140E;
+  --color-text-secondary: #5D4B3E;
+  --color-text-disabled: #9B8A79;
+  --color-text-accent: #B0141C;
+  --color-border-default: #E5D6B3;
+  --color-border-subtle: #F1E8CE;
+  --color-success: #0F6E2A;
+  --color-warning: #8A5300;
+  --color-error: #A61C12;
+  --color-success-muted: #E7F6EC;
+  --color-warning-muted: #FFF3C4;
+  --color-hero-bg: #24100D;
+  --shadow-low: 0 1px 2px rgba(31, 20, 14, 0.06), 0 2px 6px rgba(31, 20, 14, 0.04);
+  --shadow-med: 0 6px 18px rgba(31, 20, 14, 0.11);
+  --shadow-high: 0 14px 32px rgba(31, 20, 14, 0.24);
+  color-scheme: light;
+}
+
+[data-astryx-colors="Dark"] {
+  --color-accent: #D9262E;
+  --color-accent-hover: #EF3B43;
+  --color-accent-muted: #3A1618;
+  --color-on-accent: #FFFFFF;
+  --color-brand-yellow: #FFC20E;
+  --color-brand-yellow-hover: #FFD046;
+  --color-brand-yellow-soft: #362806;
+  --color-on-yellow: #14110F;
+  --color-bg-body: #14110F;
+  --color-bg-surface: #1E1916;
+  --color-bg-card: #1E1916;
+  --color-bg-popover: #26201C;
+  --color-bg-muted: #2B241F;
+  --color-bg-inverted: #FFF8EC;
+  --color-text-primary: #FBF4E9;
+  --color-text-secondary: #CBBBA6;
+  --color-text-disabled: #8A7A68;
+  --color-text-accent: #FF8086;
+  --color-border-default: #3F332A;
+  --color-border-subtle: #2F261F;
+  --color-success: #5EE088;
+  --color-warning: #FFD046;
+  --color-error: #FF8B8B;
+  --color-success-muted: #122D1F;
+  --color-warning-muted: #362806;
+  --color-hero-bg: #261210;
+  --shadow-low: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-med: 0 6px 18px rgba(0, 0, 0, 0.45);
+  --shadow-high: 0 14px 32px rgba(0, 0, 0, 0.62);
+  color-scheme: dark;
+}
+
+/* Override Tailwind v4 baked body/surface/accent utilities via CSS variables */
+.bg-bg-body { background-color: var(--color-bg-body) !important; }
+.bg-bg-surface, .bg-bg-surface\/95 { background-color: var(--color-bg-surface) !important; }
+.bg-bg-card { background-color: var(--color-bg-card) !important; }
+.bg-bg-muted { background-color: var(--color-bg-muted) !important; }
+.bg-accent { background-color: var(--color-accent) !important; }
+.bg-accent-muted { background-color: var(--color-accent-muted) !important; }
+.text-text-primary { color: var(--color-text-primary) !important; }
+.text-text-secondary { color: var(--color-text-secondary) !important; }
+.text-text-accent { color: var(--color-text-accent) !important; }
+.text-on-accent { color: var(--color-on-accent) !important; }
+.text-success { color: var(--color-success) !important; }
+.border-border-default { border-color: var(--color-border-default) !important; }
+.border-border-subtle { border-color: var(--color-border-subtle) !important; }
+.border-accent { border-color: var(--color-accent) !important; }
+
+/* Hero banner with Kuning-Merah brand framing */
+.ax-hero-card {
+  background: linear-gradient(135deg, var(--color-hero-bg) 0%, #3A1214 68%, #4F1A0D 100%) !important;
+  border: 2px solid color-mix(in srgb, var(--color-brand-yellow) 65%, transparent) !important;
+}
+
+.ax-badge-primary {
+  background-color: var(--color-brand-yellow) !important;
+  color: var(--color-on-yellow) !important;
+}
+
+.ax-badge-soft {
+  background-color: var(--color-brand-yellow-soft) !important;
+  color: var(--color-text-primary) !important;
+  border: 1px solid color-mix(in srgb, var(--color-brand-yellow) 45%, transparent);
+}
+
+.ax-nav-item.is-active,
+.ax-pill-tab.is-active {
+  background-color: var(--color-brand-yellow) !important;
+  color: var(--color-on-yellow) !important;
+  border-color: var(--color-brand-yellow-hover) !important;
+}
+
+.ax-bnav-item.is-active .ax-bnav-icon {
+  background-color: var(--color-accent) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--color-accent) 45%, transparent), 0 0 0 3px var(--color-brand-yellow) !important;
+}
+
+.ax-bnav-item.is-active .ax-bnav-label {
+  color: var(--color-text-accent) !important;
+}
+
+.ax-floating-bar {
+  background-color: #24100D !important;
+  border: 1.5px solid var(--color-brand-yellow) !important;
+}
+
+.ax-btn-yellow {
+  background-color: var(--color-brand-yellow);
+  color: var(--color-on-yellow);
+  border: 1px solid color-mix(in srgb, var(--color-brand-yellow-hover) 60%, transparent);
+}
+.ax-btn-yellow:hover {
+  background-color: var(--color-brand-yellow-hover);
+}
+
+/* Official LessFille Mascot Logo */
+.lf-logo-img {
+  display: block;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1.5px solid var(--color-brand-yellow);
+  background-color: #F5B400;
+  flex-shrink: 0;
+}
+
+.lf-logo-sm {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+}
+
+.lf-logo-md {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+}
+
+/* Header Account & Notification Controls */
+.lf-header-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.lf-icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border-default);
+  background-color: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 175ms ease, border-color 175ms ease;
+}
+
+.lf-icon-btn:hover {
+  background-color: var(--color-brand-yellow-soft);
+  border-color: var(--color-brand-yellow);
+}
+
+.lf-notif-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  background-color: var(--color-accent);
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 18px;
+  text-align: center;
+  border: 1.5px solid var(--color-bg-surface);
+  font-variant-numeric: tabular-nums;
+}
+
+.lf-notif-badge[hidden] {
+  display: none !important;
+}
+
+.lf-auth-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  max-width: 136px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--color-brand-yellow) 70%, var(--color-border-default));
+  background-color: var(--color-brand-yellow-soft);
+  color: var(--color-text-primary);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 175ms ease, border-color 175ms ease;
+}
+
+.lf-auth-btn:hover {
+  background-color: var(--color-brand-yellow);
+  color: var(--color-on-yellow);
+}
+
+.lf-auth-btn.is-member {
+  background-color: var(--color-accent-muted);
+  border-color: color-mix(in srgb, var(--color-accent) 40%, transparent);
+  color: var(--color-text-accent);
+}
+
+.lf-auth-btn-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Mobile compactness */
+@media (max-width: 480px) {
+  .lf-auth-btn {
+    padding: 0 8px;
+    max-width: 96px;
+    font-size: 11px;
+  }
+  .lf-icon-btn {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+  }
+}
+
+/* Announcements Strip on Storefront */
+.lf-ann-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.lf-ann-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border-default);
+  background-color: var(--color-bg-card);
+  box-shadow: var(--shadow-low);
+}
+
+.lf-ann-card.is-personal {
+  border-color: var(--color-brand-yellow);
+  background-color: var(--color-brand-yellow-soft);
+}
+
+.lf-ann-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lf-ann-card-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--color-text-primary);
+  line-height: 1.3;
+}
+
+.lf-ann-card-msg {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Customer Modals (Auth + Notifications) */
+.lf-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background-color: rgba(20, 14, 10, 0.62);
+  backdrop-filter: blur(4px);
+}
+
+.lf-modal-backdrop[hidden] {
+  display: none !important;
+}
+
+.lf-modal {
+  width: 100%;
+  max-width: 520px;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  border: 1.5px solid var(--color-border-default);
+  background-color: var(--color-bg-popover);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-high);
+  overflow: hidden;
+}
+
+.lf-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background-color: var(--color-bg-surface);
+}
+
+.lf-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--color-text-primary);
+  margin: 0;
+}
+
+.lf-modal-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lf-modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--color-border-subtle);
+  background-color: var(--color-bg-surface);
+}
+
+.lf-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background-color: var(--color-bg-muted);
+  border: 1px solid var(--color-border-subtle);
+}
+
+.lf-tabs.is-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.lf-tab {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.lf-tab.is-active {
+  background-color: var(--color-accent);
+  color: #FFFFFF;
+}
+
+.lf-perks-box {
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--color-brand-yellow) 70%, transparent);
+  background-color: var(--color-brand-yellow-soft);
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--color-text-primary);
+}
+
+.lf-perks-box ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 3px;
+}
+
+.lf-notif-item {
+  border-radius: 12px;
+  border: 1px solid var(--color-border-default);
+  background-color: var(--color-bg-card);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lf-notif-item.is-unread {
+  border-left: 4px solid var(--color-accent);
+}
+
+.lf-notif-item.is-personal {
+  background-color: var(--color-brand-yellow-soft);
+  border-color: color-mix(in srgb, var(--color-brand-yellow) 75%, transparent);
+}
+
+.lf-notif-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.lf-voucher-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1.5px dashed var(--color-accent);
+  background-color: var(--color-bg-surface);
+}
+
+.lf-voucher-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--color-text-accent);
+}
+
+.lf-address-card {
+  border-radius: 12px;
+  border: 1px solid var(--color-border-default);
+  background-color: var(--color-bg-muted);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lf-address-card.is-default {
+  border-color: var(--color-accent);
+  background-color: var(--color-brand-yellow-soft);
+}
+
+.lf-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.lf-pill-red {
+  background-color: var(--color-accent);
+  color: #FFFFFF;
+}
+
+.lf-pill-yellow {
+  background-color: var(--color-brand-yellow);
+  color: var(--color-on-yellow);
+}
+
+.lf-pill-muted {
+  background-color: var(--color-bg-muted);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border-default);
+}
+
+.lf-field-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--color-text-primary);
+  margin-bottom: 4px;
+}
+
+.lf-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lf-feedback {
+  padding: 8px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
+  background-color: var(--color-accent-muted);
+  color: var(--color-text-accent);
+}
+
+.lf-feedback.is-success {
+  border-color: color-mix(in srgb, var(--color-success) 45%, transparent);
+  background-color: var(--color-success-muted);
+  color: var(--color-success);
+}
+
+.lf-feedback[hidden] {
+  display: none !important;
+}
+
+.lf-voucher-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.lf-voucher-row input {
+  flex: 1;
+  min-width: 0;
+  text-transform: uppercase;
+}
+
+.lf-toast-host {
+  position: fixed;
+  bottom: 92px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 110;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+  max-width: calc(100vw - 24px);
+}
+
+.lf-toast {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background-color: #24100D;
+  color: #FFF8EC;
+  border: 1.5px solid var(--color-brand-yellow);
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: var(--shadow-high);
+  text-align: center;
+}

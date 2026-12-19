@@ -10,6 +10,9 @@ pub const DB_STORAGE_KEY: &str = "lessfile_sheets_db_v1";
 pub const SESSION_STORAGE_KEY: &str = "lessfile_admin_session";
 pub const API_BASE_STORAGE_KEY: &str = "lessfile_api_base";
 pub const USER_PROFILE_KEY: &str = "lessfile_user_profile";
+pub const USER_SESSION_KEY: &str = "lessfile_user_session";
+pub const NOTIF_READ_KEY: &str = "lessfile_notif_read_v1";
+pub const ACTIVE_VOUCHER_KEY: &str = "lessfile_active_voucher_v1";
 pub const CART_STORAGE_KEY: &str = "lessfille_cart_v1";
 pub const LIVE_APPS_SCRIPT_URL: &str = "https://script.google.com/macros/s/AKfycbwXIqGbURQ_-blxMro9LpigP3ElPiunMHsuLpqLNuNL_MtbcgVuSC9jkl85zY4OGJGy/exec";
 
@@ -301,6 +304,76 @@ pub fn get_session_admin_email() -> String {
         .map(|s| s.admin.email)
         .filter(|e| !e.is_empty())
         .unwrap_or_else(|| "admin@lessfille.com".to_string())
+}
+
+pub fn get_customer_session() -> Option<lessfile_core::models::CustomerSession> {
+    let s = get_json::<lessfile_core::models::CustomerSession>(USER_SESSION_KEY)?;
+    if s.token.trim().is_empty() || s.user.email.trim().is_empty() {
+        return None;
+    }
+    if s.expires_at > 0 && (s.expires_at as f64) <= now_ms() {
+        remove_raw(USER_SESSION_KEY);
+        return None;
+    }
+    Some(s)
+}
+
+pub fn save_customer_session(token: String, user: lessfile_core::models::User) {
+    let expires_at = (now_ms() + 30.0 * 24.0 * 60.0 * 60.0 * 1000.0) as i64;
+    let session = lessfile_core::models::CustomerSession {
+        token,
+        user: user.public_clone(),
+        expires_at,
+    };
+    let _ = set_json(USER_SESSION_KEY, &session);
+}
+
+pub fn update_customer_session_user(user: lessfile_core::models::User) {
+    if let Some(mut s) = get_customer_session() {
+        s.user = user.public_clone();
+        let _ = set_json(USER_SESSION_KEY, &s);
+    }
+}
+
+pub fn clear_customer_session() {
+    remove_raw(USER_SESSION_KEY);
+}
+
+pub fn get_read_notif_ids() -> Vec<String> {
+    get_json::<Vec<String>>(NOTIF_READ_KEY).unwrap_or_default()
+}
+
+pub fn mark_notif_read(id: &str) {
+    let mut ids = get_read_notif_ids();
+    if !ids.iter().any(|x| x == id) {
+        ids.push(id.to_string());
+        let _ = set_json(NOTIF_READ_KEY, &ids);
+    }
+}
+
+pub fn mark_all_notifs_read(all_ids: &[String]) {
+    let mut ids = get_read_notif_ids();
+    for id in all_ids {
+        if !ids.iter().any(|x| x == id) {
+            ids.push(id.clone());
+        }
+    }
+    let _ = set_json(NOTIF_READ_KEY, &ids);
+}
+
+pub fn get_active_voucher_code() -> String {
+    get_raw(ACTIVE_VOUCHER_KEY)
+        .map(|s| s.trim().to_ascii_uppercase())
+        .unwrap_or_default()
+}
+
+pub fn set_active_voucher_code(code: &str) {
+    let clean = code.trim().to_ascii_uppercase();
+    if clean.is_empty() {
+        remove_raw(ACTIVE_VOUCHER_KEY);
+    } else {
+        let _ = set_raw(ACTIVE_VOUCHER_KEY, &clean);
+    }
 }
 
 #[cfg(test)]

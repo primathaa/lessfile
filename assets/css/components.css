@@ -217,7 +217,7 @@
 .form-control:focus {
   border-color: var(--primary-text);
   outline: none;
-  box-shadow: 0 0 0 2px rgba(132, 179, 206, 0.35);
+  box-shadow: 0 0 0 2px rgba(245, 180, 0, 0.35);
 }
 
 .form-row {

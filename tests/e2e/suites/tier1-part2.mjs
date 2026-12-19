@@ -47,7 +47,7 @@ export function getTier1Part2Tests() {
     }
   });
 
-  add("T1-F12-03", "F12", "Authenticated shell renders 7 nav links, topbar controls & aria-current", async (ctx) => {
+  add("T1-F12-03", "F12", "Authenticated shell renders 8 nav links, topbar controls & aria-current", async (ctx) => {
     const bctx = await ctx.chrome.newContext();
     try {
       await seedAdminSession(bctx, ctx.baseUrl);
@@ -61,7 +61,7 @@ export function getTier1Part2Tests() {
         chipName: document.querySelector(".admin-chip-name")?.textContent || "",
         ariaCurrent: document.querySelector(".sidebar-link.is-active")?.getAttribute("aria-current"),
       }));
-      eq(info.navCount, 7);
+      eq(info.navCount, 8);
       ok(info.hasStoreLink && info.hasLogout && info.hasBell && info.hasPill);
       ok(info.chipName.length > 0);
       eq(info.ariaCurrent, "page");

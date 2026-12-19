@@ -6,7 +6,8 @@ use std::task::{Context, Poll, Waker};
 
 use lessfile_core::crypto::sha256_hex;
 use lessfile_core::models::{
-    AdminUser, AuditEntry, OrderItemPayload, Product, Schedule, Settings, Transaction, User,
+    AdminUser, Announcement, AuditEntry, OrderItemPayload, Product, SavedAddress, Schedule,
+    Settings, Transaction, User,
 };
 use lessfile_core::normalize_menu_code;
 use lessfile_core::parser::parse_menu_text;
@@ -117,6 +118,8 @@ pub struct LocalSheetDb {
     pub Schedules: Vec<Schedule>,
     #[serde(default)]
     pub Users: Vec<User>,
+    #[serde(default)]
+    pub Announcements: Vec<Announcement>,
     #[serde(default)]
     pub Settings: Settings,
     #[serde(default)]
@@ -334,8 +337,19 @@ pub fn create_initial_db(clock: &impl DbClock) -> LocalSheetDb {
             id: "USR-001".to_string(),
             name: "Budi Santoso".to_string(),
             email: "budi.solo@gmail.com".to_string(),
+            username: "budisolo".to_string(),
+            password_hash: String::new(),
             phone: "081234567890".to_string(),
             address: "Jl. Adi Sumarmo No. 18, Colomadu".to_string(),
+            saved_addresses: vec![SavedAddress {
+                id: "ADR-001".to_string(),
+                label: "Rumah".to_string(),
+                recipient: "Budi Santoso".to_string(),
+                phone: "081234567890".to_string(),
+                address: "Jl. Adi Sumarmo No. 18, Colomadu".to_string(),
+                branch: "LessFille 1 – Colomadu".to_string(),
+                is_default: true,
+            }],
             branch: "LessFille 1 – Colomadu".to_string(),
             status: "Aktif".to_string(),
             last_login: clock.iso_timestamp_offset(0, 11),
@@ -344,8 +358,19 @@ pub fn create_initial_db(clock: &impl DbClock) -> LocalSheetDb {
             id: "USR-002".to_string(),
             name: "Siti Rahmawati".to_string(),
             email: "siti.ums@gmail.com".to_string(),
+            username: "sitiums".to_string(),
+            password_hash: String::new(),
             phone: "085712349876".to_string(),
             address: "Makamhaji, Kartasura, Sukoharjo".to_string(),
+            saved_addresses: vec![SavedAddress {
+                id: "ADR-002".to_string(),
+                label: "Kos".to_string(),
+                recipient: "Siti Rahmawati".to_string(),
+                phone: "085712349876".to_string(),
+                address: "Makamhaji, Kartasura, Sukoharjo".to_string(),
+                branch: "LessFille 2 – Kartasura".to_string(),
+                is_default: true,
+            }],
             branch: "LessFille 2 – Kartasura".to_string(),
             status: "Aktif".to_string(),
             last_login: clock.iso_timestamp_offset(-1, 15),
@@ -354,11 +379,89 @@ pub fn create_initial_db(clock: &impl DbClock) -> LocalSheetDb {
             id: "USR-003".to_string(),
             name: "Rizky Pratama".to_string(),
             email: "rizky.solo@gmail.com".to_string(),
+            username: "rizkysolo".to_string(),
+            password_hash: String::new(),
             phone: "089611223344".to_string(),
             address: "Baturan Raya, Colomadu".to_string(),
+            saved_addresses: vec![SavedAddress {
+                id: "ADR-003".to_string(),
+                label: "Rumah".to_string(),
+                recipient: "Rizky Pratama".to_string(),
+                phone: "089611223344".to_string(),
+                address: "Baturan Raya, Colomadu".to_string(),
+                branch: "LessFille 3 – Baturan".to_string(),
+                is_default: true,
+            }],
             branch: "LessFille 3 – Baturan".to_string(),
             status: "Aktif".to_string(),
             last_login: clock.iso_timestamp_offset(-2, 17),
+        },
+    ];
+
+    let announcements = vec![
+        Announcement {
+            id: "ANN-001".to_string(),
+            title: "Update Menu & Sistem Member LessFille!".to_string(),
+            message: "Sekarang kamu bisa daftar akun opsional untuk menyimpan alamat favorit, menggunakan voucher diskon, dan menerima info promo terbaru langsung di aplikasi.".to_string(),
+            category: "update".to_string(),
+            audience: "all".to_string(),
+            target_emails: String::new(),
+            voucher_code: String::new(),
+            discount_type: "fixed".to_string(),
+            discount_value: 0,
+            min_order: 0,
+            expires_at: String::new(),
+            active: true,
+            created_at: clock.iso_timestamp_offset(0, 9),
+            created_by: "admin@lessfille.com".to_string(),
+        },
+        Announcement {
+            id: "ANN-002".to_string(),
+            title: "Voucher Hemat Pelanggan LESSFILLE5K".to_string(),
+            message: "Gunakan kode voucher LESSFILLE5K untuk potongan Rp 5.000 dengan minimal belanja Rp 20.000 di seluruh cabang Solo Raya.".to_string(),
+            category: "voucher".to_string(),
+            audience: "all".to_string(),
+            target_emails: String::new(),
+            voucher_code: "LESSFILLE5K".to_string(),
+            discount_type: "fixed".to_string(),
+            discount_value: 5000,
+            min_order: 20000,
+            expires_at: clock.iso_date_offset(30),
+            active: true,
+            created_at: clock.iso_timestamp_offset(-1, 10),
+            created_by: "admin@lessfille.com".to_string(),
+        },
+        Announcement {
+            id: "ANN-003".to_string(),
+            title: "Selamat! Kamu Pengguna Pertama LessFille".to_string(),
+            message: "Terima kasih sudah menjadi bagian dari pelanggan pertama Chicken LessFille Solo! Pakai voucher spesial ini sebelum hangus.".to_string(),
+            category: "milestone".to_string(),
+            audience: "specific".to_string(),
+            target_emails: "budi.solo@gmail.com".to_string(),
+            voucher_code: "FIRSTUSER10".to_string(),
+            discount_type: "fixed".to_string(),
+            discount_value: 10000,
+            min_order: 25000,
+            expires_at: clock.iso_date_offset(30),
+            active: true,
+            created_at: clock.iso_timestamp_offset(0, 10),
+            created_by: "admin@lessfille.com".to_string(),
+        },
+        Announcement {
+            id: "ANN-004".to_string(),
+            title: "Info Cabang & Free Refill Es Teh".to_string(),
+            message: "Paket Reguler tersedia di Colomadu, Kartasura, dan Baturan dengan nasi ambil sendiri & free refill es teh sepuasnya.".to_string(),
+            category: "info".to_string(),
+            audience: "all".to_string(),
+            target_emails: String::new(),
+            voucher_code: String::new(),
+            discount_type: "fixed".to_string(),
+            discount_value: 0,
+            min_order: 0,
+            expires_at: String::new(),
+            active: true,
+            created_at: clock.iso_timestamp_offset(-2, 11),
+            created_by: "admin@lessfille.com".to_string(),
         },
     ];
 
@@ -378,6 +481,7 @@ pub fn create_initial_db(clock: &impl DbClock) -> LocalSheetDb {
         Transactions: transactions,
         Schedules: schedules,
         Users: users,
+        Announcements: announcements,
         Settings: Settings::default(),
         AuditLog: audit_log,
     }
@@ -1005,7 +1109,8 @@ impl<S: DbStore, C: DbClock> LocalSheetAdapter<S, C> {
 
         // Users
         if endpoint == "/users" && method == HttpMethod::Get {
-            return Ok(json!({ "items": db.Users }));
+            let public_users: Vec<User> = db.Users.iter().map(User::public_clone).collect();
+            return Ok(json!({ "items": public_users }));
         }
         if endpoint == "/users" && method == HttpMethod::Post {
             let email = json_str(&body_val, "email")
@@ -1042,7 +1147,7 @@ impl<S: DbStore, C: DbClock> LocalSheetAdapter<S, C> {
                     db.Users[idx].branch = branch.trim().to_string();
                 }
                 db.Users[idx].last_login = now_iso;
-                let updated = db.Users[idx].clone();
+                let updated = db.Users[idx].public_clone();
                 self.store.save(&db);
                 return Ok(json!({ "item": updated }));
             }
@@ -1060,6 +1165,12 @@ impl<S: DbStore, C: DbClock> LocalSheetAdapter<S, C> {
                     name
                 },
                 email: eff_email,
+                username: json_str(&body_val, "username")
+                    .unwrap_or_default()
+                    .trim()
+                    .trim_start_matches('@')
+                    .to_ascii_lowercase(),
+                password_hash: String::new(),
                 phone: json_str(&body_val, "phone")
                     .unwrap_or_default()
                     .trim()
@@ -1068,6 +1179,7 @@ impl<S: DbStore, C: DbClock> LocalSheetAdapter<S, C> {
                     .unwrap_or_default()
                     .trim()
                     .to_string(),
+                saved_addresses: Vec::new(),
                 branch: json_str(&body_val, "branch")
                     .unwrap_or_default()
                     .trim()
@@ -1085,7 +1197,7 @@ impl<S: DbStore, C: DbClock> LocalSheetAdapter<S, C> {
                 &user.name,
             );
             self.store.save(&db);
-            return Ok(json!({ "item": user }));
+            return Ok(json!({ "item": user.public_clone() }));
         }
         if let Some(raw_id) = endpoint.strip_prefix("/users/") {
             let id = percent_decode(raw_id);
@@ -1111,7 +1223,7 @@ impl<S: DbStore, C: DbClock> LocalSheetAdapter<S, C> {
                 if let Some(st) = json_str(&body_val, "status") {
                     db.Users[pos].status = st;
                 }
-                let updated = db.Users[pos].clone();
+                let updated = db.Users[pos].public_clone();
                 append_audit(
                     &mut db,
                     &self.clock,
@@ -1164,6 +1276,270 @@ impl<S: DbStore, C: DbClock> LocalSheetAdapter<S, C> {
             return Ok(json!({ "settings": updated }));
         }
 
+        // Customer Auth (optional member login/register/profile)
+        if endpoint == "/auth/user/register" && method == HttpMethod::Post {
+            let name = json_str(&body_val, "name").unwrap_or_default().trim().to_string();
+            let username = json_str(&body_val, "username")
+                .unwrap_or_default()
+                .trim()
+                .trim_start_matches('@')
+                .to_ascii_lowercase();
+            let email = json_str(&body_val, "email")
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            let password = json_str(&body_val, "password").unwrap_or_default();
+            let phone = json_str(&body_val, "phone").unwrap_or_default().trim().to_string();
+            let address = json_str(&body_val, "address").unwrap_or_default().trim().to_string();
+            let branch = json_str(&body_val, "branch").unwrap_or_default().trim().to_string();
+
+            if name.is_empty() || username.is_empty() || email.is_empty() || !email.contains('@') {
+                return Err(ApiError::http(400, "Nama, username, dan email valid wajib diisi"));
+            }
+            if password.len() < 6 {
+                return Err(ApiError::http(400, "Password minimal 6 karakter"));
+            }
+            if db.Users.iter().any(|u| !u.username.is_empty() && u.username.eq_ignore_ascii_case(&username)) {
+                return Err(ApiError::http(409, "Username sudah digunakan"));
+            }
+            let pwd_hash = sha256_hex(&password);
+            let existing_idx = db.Users.iter().position(|u| u.email.eq_ignore_ascii_case(&email));
+            let mut saved_addrs = Vec::new();
+            if !address.is_empty() {
+                saved_addrs.push(SavedAddress {
+                    id: format!("ADR-{}", short_ts_suffix(now_ms, 5)),
+                    label: "Utama".to_string(),
+                    recipient: name.clone(),
+                    phone: phone.clone(),
+                    address: address.clone(),
+                    branch: branch.clone(),
+                    is_default: true,
+                });
+            }
+
+            let user = if let Some(idx) = existing_idx {
+                if !db.Users[idx].password_hash.is_empty() {
+                    return Err(ApiError::http(409, "Email sudah terdaftar"));
+                }
+                if db.Users[idx].status == "Blocked" {
+                    return Err(ApiError::http(403, "Akun user sedang dinonaktifkan (Blocked)"));
+                }
+                db.Users[idx].name = name.clone();
+                db.Users[idx].username = username.clone();
+                db.Users[idx].password_hash = pwd_hash;
+                if !phone.is_empty() {
+                    db.Users[idx].phone = phone;
+                }
+                if !address.is_empty() {
+                    db.Users[idx].address = address;
+                }
+                if !branch.is_empty() {
+                    db.Users[idx].branch = branch;
+                }
+                if db.Users[idx].saved_addresses.is_empty() && !saved_addrs.is_empty() {
+                    db.Users[idx].saved_addresses = saved_addrs;
+                }
+                db.Users[idx].last_login = now_iso.clone();
+                db.Users[idx].clone()
+            } else {
+                let u = User {
+                    id: format!("USR-{}", short_ts_suffix(now_ms, 5)),
+                    name: name.clone(),
+                    email: email.clone(),
+                    username: username.clone(),
+                    password_hash: pwd_hash,
+                    phone,
+                    address,
+                    saved_addresses: saved_addrs,
+                    branch,
+                    status: "Aktif".to_string(),
+                    last_login: now_iso.clone(),
+                };
+                db.Users.insert(0, u.clone());
+                u
+            };
+
+            let member_no = db.Users.len();
+            let welcome_title = if member_no <= 10 {
+                format!("Selamat @{username}! Member Awal LessFille")
+            } else {
+                format!("Selamat Datang @{username}!")
+            };
+            db.Announcements.insert(
+                0,
+                Announcement {
+                    id: format!("ANN-{}", short_ts_suffix(now_ms, 6)),
+                    title: welcome_title,
+                    message: "Terima kasih sudah bergabung di Chicken LessFille Solo. Pakai voucher WELCOME5K sebelum hangus untuk potongan Rp 5.000!".to_string(),
+                    category: "milestone".to_string(),
+                    audience: "specific".to_string(),
+                    target_emails: email.clone(),
+                    voucher_code: "WELCOME5K".to_string(),
+                    discount_type: "fixed".to_string(),
+                    discount_value: 5000,
+                    min_order: 15000,
+                    expires_at: self.clock.iso_date_offset(30),
+                    active: true,
+                    created_at: now_iso,
+                    created_by: "system".to_string(),
+                },
+            );
+            self.store.save(&db);
+            let token = format!("lfu_{}", storage::base64_encode_nopad(&format!("{email}:{now_ms}")));
+            return Ok(json!({ "token": token, "user": user.public_clone() }));
+        }
+
+        if endpoint == "/auth/user/login" && method == HttpMethod::Post {
+            let identifier = json_str(&body_val, "identifier")
+                .or_else(|| json_str(&body_val, "email"))
+                .unwrap_or_default()
+                .trim()
+                .trim_start_matches('@')
+                .to_ascii_lowercase();
+            let password = json_str(&body_val, "password").unwrap_or_default();
+            if identifier.is_empty() || password.is_empty() {
+                return Err(ApiError::http(400, "Email/username dan password wajib diisi"));
+            }
+            let pwd_hash = sha256_hex(&password);
+            let Some(pos) = db.Users.iter().position(|u| {
+                u.email.eq_ignore_ascii_case(&identifier)
+                    || (!u.username.is_empty() && u.username.eq_ignore_ascii_case(&identifier))
+            }) else {
+                return Err(ApiError::http(401, "Akun atau password salah"));
+            };
+            if db.Users[pos].password_hash.is_empty() || db.Users[pos].password_hash != pwd_hash {
+                return Err(ApiError::http(401, "Akun atau password salah"));
+            }
+            if db.Users[pos].status == "Blocked" {
+                return Err(ApiError::http(403, "Akun user sedang dinonaktifkan (Blocked)"));
+            }
+            db.Users[pos].last_login = now_iso;
+            let public_user = db.Users[pos].public_clone();
+            self.store.save(&db);
+            let token = format!(
+                "lfu_{}",
+                storage::base64_encode_nopad(&format!("{}:{now_ms}", public_user.email))
+            );
+            return Ok(json!({ "token": token, "user": public_user }));
+        }
+
+        if endpoint == "/auth/user/profile" && method == HttpMethod::Put {
+            let email = json_str(&body_val, "email")
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            let Some(pos) = db.Users.iter().position(|u| u.email.eq_ignore_ascii_case(&email)) else {
+                return Err(ApiError::http(404, "Akun user tidak ditemukan"));
+            };
+            if db.Users[pos].status == "Blocked" {
+                return Err(ApiError::http(403, "Akun user sedang dinonaktifkan (Blocked)"));
+            }
+            if let Some(u) = json_str(&body_val, "username") {
+                let clean_u = u.trim().trim_start_matches('@').to_ascii_lowercase();
+                if !clean_u.is_empty()
+                    && db.Users.iter().enumerate().any(|(i, other)| {
+                        i != pos && !other.username.is_empty() && other.username.eq_ignore_ascii_case(&clean_u)
+                    })
+                {
+                    return Err(ApiError::http(409, "Username sudah digunakan"));
+                }
+                db.Users[pos].username = clean_u;
+            }
+            if let Some(n) = json_str(&body_val, "name") {
+                if !n.trim().is_empty() {
+                    db.Users[pos].name = n.trim().to_string();
+                }
+            }
+            if let Some(p) = json_str(&body_val, "phone") {
+                db.Users[pos].phone = p.trim().to_string();
+            }
+            if let Some(a) = json_str(&body_val, "address") {
+                db.Users[pos].address = a.trim().to_string();
+            }
+            if let Some(b) = json_str(&body_val, "branch") {
+                db.Users[pos].branch = b.trim().to_string();
+            }
+            if let Some(addrs_val) = body_val.get("saved_addresses") {
+                if let Ok(addrs) = serde_json::from_value::<Vec<SavedAddress>>(addrs_val.clone()) {
+                    db.Users[pos].saved_addresses = addrs;
+                }
+            }
+            db.Users[pos].last_login = now_iso;
+            let updated = db.Users[pos].public_clone();
+            self.store.save(&db);
+            return Ok(json!({ "user": updated }));
+        }
+
+        // Announcements & Vouchers
+        if endpoint == "/announcements" && method == HttpMethod::Get {
+            return Ok(json!({ "items": db.Announcements }));
+        }
+        if endpoint == "/announcements" && method == HttpMethod::Post {
+            let title = json_str(&body_val, "title").unwrap_or_default().trim().to_string();
+            if title.is_empty() {
+                return Err(ApiError::http(400, "Judul pengumuman wajib diisi"));
+            }
+            let ann = Announcement {
+                id: format!("ANN-{}", short_ts_suffix(now_ms, 6)),
+                title: title.clone(),
+                message: json_str(&body_val, "message").unwrap_or_default().trim().to_string(),
+                category: json_str(&body_val, "category").unwrap_or_else(|| "info".to_string()),
+                audience: json_str(&body_val, "audience").unwrap_or_else(|| "all".to_string()),
+                target_emails: json_str(&body_val, "target_emails")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase(),
+                voucher_code: json_str(&body_val, "voucher_code")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_uppercase(),
+                discount_type: json_str(&body_val, "discount_type").unwrap_or_else(|| "fixed".to_string()),
+                discount_value: json_i64(&body_val, "discount_value").unwrap_or(0).max(0),
+                min_order: json_i64(&body_val, "min_order").unwrap_or(0).max(0),
+                expires_at: json_str(&body_val, "expires_at").unwrap_or_default().trim().to_string(),
+                active: body_val.get("active").and_then(Value::as_bool).unwrap_or(true),
+                created_at: now_iso,
+                created_by: self.clock.admin_email(),
+            };
+            db.Announcements.insert(0, ann.clone());
+            append_audit(&mut db, &self.clock, "CREATE", &format!("Announcements:{}", ann.id), "SUCCESS", &title);
+            self.store.save(&db);
+            return Ok(json!({ "item": ann }));
+        }
+        if let Some(raw_id) = endpoint.strip_prefix("/announcements/") {
+            let id = percent_decode(raw_id);
+            if method == HttpMethod::Put {
+                let Some(pos) = db.Announcements.iter().position(|a| a.id == id) else {
+                    return Err(ApiError::http(404, "Pengumuman tidak ditemukan"));
+                };
+                if let Some(v) = json_str(&body_val, "title") { db.Announcements[pos].title = v.trim().to_string(); }
+                if let Some(v) = json_str(&body_val, "message") { db.Announcements[pos].message = v.trim().to_string(); }
+                if let Some(v) = json_str(&body_val, "category") { db.Announcements[pos].category = v; }
+                if let Some(v) = json_str(&body_val, "audience") { db.Announcements[pos].audience = v; }
+                if let Some(v) = json_str(&body_val, "target_emails") {
+                    db.Announcements[pos].target_emails = v.trim().to_ascii_lowercase();
+                }
+                if let Some(v) = json_str(&body_val, "voucher_code") {
+                    db.Announcements[pos].voucher_code = v.trim().to_ascii_uppercase();
+                }
+                if let Some(v) = json_str(&body_val, "discount_type") { db.Announcements[pos].discount_type = v; }
+                if let Some(v) = json_i64(&body_val, "discount_value") { db.Announcements[pos].discount_value = v.max(0); }
+                if let Some(v) = json_i64(&body_val, "min_order") { db.Announcements[pos].min_order = v.max(0); }
+                if let Some(v) = json_str(&body_val, "expires_at") { db.Announcements[pos].expires_at = v.trim().to_string(); }
+                if let Some(v) = body_val.get("active").and_then(Value::as_bool) { db.Announcements[pos].active = v; }
+                let updated = db.Announcements[pos].clone();
+                append_audit(&mut db, &self.clock, "UPDATE", &format!("Announcements:{id}"), "SUCCESS", &updated.title);
+                self.store.save(&db);
+                return Ok(json!({ "item": updated }));
+            }
+            if method == HttpMethod::Delete {
+                db.Announcements.retain(|a| a.id != id);
+                append_audit(&mut db, &self.clock, "DELETE", &format!("Announcements:{id}"), "SUCCESS", &id);
+                self.store.save(&db);
+                return Ok(json!({ "ok": true }));
+            }
+        }
+
         // Reset Data
         if endpoint == "/reset" && method == HttpMethod::Post {
             if json_str(&body_val, "confirm").as_deref() != Some("RESET") {
@@ -1175,6 +1551,7 @@ impl<S: DbStore, C: DbClock> LocalSheetAdapter<S, C> {
                 Transactions: Vec::new(),
                 Schedules: Vec::new(),
                 Users: Vec::new(),
+                Announcements: Vec::new(),
                 Settings: Settings::default(),
                 AuditLog: vec![AuditEntry {
                     id: format!("AUD-{}", short_ts_suffix(now_ms, 6)),
@@ -1829,6 +2206,118 @@ pub async fn log_audit(
 pub async fn get_backup() -> Result<Value, ApiError> {
     let res = request("/backup", HttpMethod::Get, None).await?;
     Ok(res.get("dump").cloned().unwrap_or(res))
+}
+
+async fn request_with_local_404_fallback(
+    endpoint: &str,
+    method: HttpMethod,
+    body: Option<Value>,
+) -> Result<Value, ApiError> {
+    let is_public_new_endpoint =
+        (endpoint == "/announcements" && method == HttpMethod::Get)
+            || endpoint.starts_with("/auth/user/");
+    match request(endpoint, method, body.clone()).await {
+        Ok(v) => Ok(v),
+        Err(err) if err.code == 404 || (is_public_new_endpoint && err.code == 401) => {
+            local_adapter().handle(endpoint, method, body)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+pub async fn get_announcements(force_refresh: bool) -> Result<Vec<Announcement>, ApiError> {
+    let target = storage::resolve_api_target();
+    let b_hash = storage::base_hash(&target);
+    let now = storage::now_ms();
+    if !force_refresh {
+        if let Some((items, freshness)) =
+            cache::read_cached::<Vec<Announcement>>(&b_hash, CacheResource::Announcements, now)
+        {
+            if freshness == Freshness::Fresh {
+                return Ok(items);
+            }
+            if freshness == Freshness::StaleSwr {
+                let bh = b_hash.clone();
+                spawn_local(async move {
+                    if let Ok(res) = request_with_local_404_fallback("/announcements", HttpMethod::Get, None).await {
+                        if let Ok(fresh) = extract_items::<Announcement>(res) {
+                            cache::write_cached(&bh, CacheResource::Announcements, &fresh, storage::now_ms());
+                        }
+                    }
+                });
+                return Ok(items);
+            }
+        }
+    }
+    let res = request_with_local_404_fallback("/announcements", HttpMethod::Get, None).await?;
+    let items: Vec<Announcement> = extract_items(res)?;
+    cache::write_cached(&b_hash, CacheResource::Announcements, &items, storage::now_ms());
+    Ok(items)
+}
+
+pub async fn create_announcement(payload: Value) -> Result<Announcement, ApiError> {
+    let target = storage::resolve_api_target();
+    let b_hash = storage::base_hash(&target);
+    let res = request_with_local_404_fallback("/announcements", HttpMethod::Post, Some(payload)).await?;
+    let item: Announcement = serde_json::from_value(res.get("item").cloned().unwrap_or(Value::Null))
+        .map_err(|e| ApiError::http(500, format!("Invalid announcement response: {e}")))?;
+    cache::apply_announcement_created(&b_hash, &item, storage::now_ms());
+    cache::invalidate(&b_hash, CacheResource::Audit);
+    Ok(item)
+}
+
+pub async fn update_announcement(id: &str, patch: Value) -> Result<Announcement, ApiError> {
+    let target = storage::resolve_api_target();
+    let b_hash = storage::base_hash(&target);
+    let ep = format!("/announcements/{id}");
+    let res = request_with_local_404_fallback(&ep, HttpMethod::Put, Some(patch)).await?;
+    let item: Announcement = serde_json::from_value(res.get("item").cloned().unwrap_or(Value::Null))
+        .map_err(|e| ApiError::http(500, format!("Invalid announcement response: {e}")))?;
+    cache::apply_announcement_updated(&b_hash, &item, storage::now_ms());
+    cache::invalidate(&b_hash, CacheResource::Audit);
+    Ok(item)
+}
+
+pub async fn delete_announcement(id: &str) -> Result<(), ApiError> {
+    let target = storage::resolve_api_target();
+    let b_hash = storage::base_hash(&target);
+    let ep = format!("/announcements/{id}");
+    let _ = request_with_local_404_fallback(&ep, HttpMethod::Delete, None).await?;
+    cache::apply_announcement_deleted(&b_hash, id, storage::now_ms());
+    cache::invalidate(&b_hash, CacheResource::Audit);
+    Ok(())
+}
+
+pub async fn register_customer(payload: Value) -> Result<(String, User), ApiError> {
+    let target = storage::resolve_api_target();
+    let b_hash = storage::base_hash(&target);
+    let res = request_with_local_404_fallback("/auth/user/register", HttpMethod::Post, Some(payload)).await?;
+    let token = res.get("token").and_then(Value::as_str).unwrap_or("").to_string();
+    let user: User = serde_json::from_value(res.get("user").cloned().unwrap_or(Value::Null))
+        .map_err(|e| ApiError::http(500, format!("Invalid user response: {e}")))?;
+    cache::apply_user_upserted(&b_hash, &user, storage::now_ms());
+    cache::invalidate(&b_hash, CacheResource::Announcements);
+    Ok((token, user))
+}
+
+pub async fn login_customer(identifier: &str, password: &str) -> Result<(String, User), ApiError> {
+    let payload = json!({ "identifier": identifier, "password": password });
+    let res = request_with_local_404_fallback("/auth/user/login", HttpMethod::Post, Some(payload)).await?;
+    let token = res.get("token").and_then(Value::as_str).unwrap_or("").to_string();
+    let user: User = serde_json::from_value(res.get("user").cloned().unwrap_or(Value::Null))
+        .map_err(|e| ApiError::http(500, format!("Invalid user response: {e}")))?;
+    Ok((token, user))
+}
+
+pub async fn update_customer_profile(payload: Value) -> Result<User, ApiError> {
+    let target = storage::resolve_api_target();
+    let b_hash = storage::base_hash(&target);
+    let res = request_with_local_404_fallback("/auth/user/profile", HttpMethod::Put, Some(payload)).await?;
+    let user: User = serde_json::from_value(res.get("user").cloned().unwrap_or(Value::Null))
+        .map_err(|e| ApiError::http(500, format!("Invalid user response: {e}")))?;
+    cache::apply_user_upserted(&b_hash, &user, storage::now_ms());
+    storage::update_customer_session_user(user.clone());
+    Ok(user)
 }
 
 pub async fn test_connection(url: &str) -> Result<Settings, ApiError> {

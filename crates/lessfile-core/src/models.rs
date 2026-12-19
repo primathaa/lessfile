@@ -437,6 +437,54 @@ pub struct Schedule {
     pub active: bool,
 }
 
+fn de_saved_addresses_lenient<'de, D>(deserializer: D) -> Result<Vec<SavedAddress>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct SavedAddrVisitor;
+    impl<'de> de::Visitor<'de> for SavedAddrVisitor {
+        type Value = Vec<SavedAddress>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a JSON array of saved addresses, JSON string, or null")
+        }
+        fn visit_seq<A: de::SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+            Deserialize::deserialize(de::value::SeqAccessDeserializer::new(seq))
+        }
+        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            let trimmed = v.trim();
+            if trimmed.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok(serde_json::from_str::<Vec<SavedAddress>>(trimmed).unwrap_or_default())
+        }
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+    }
+    deserializer.deserialize_any(SavedAddrVisitor)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SavedAddress {
+    #[serde(default, deserialize_with = "de_string_or_num")]
+    pub id: String,
+    #[serde(default, deserialize_with = "de_string_or_num")]
+    pub label: String,
+    #[serde(default, deserialize_with = "de_string_or_num")]
+    pub recipient: String,
+    #[serde(default, deserialize_with = "de_string_or_num")]
+    pub phone: String,
+    #[serde(default, deserialize_with = "de_string_or_num")]
+    pub address: String,
+    #[serde(default, deserialize_with = "de_string_or_num")]
+    pub branch: String,
+    #[serde(default, deserialize_with = "de_bool_lenient")]
+    pub is_default: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
     #[serde(default, deserialize_with = "de_string_or_num")]
@@ -446,15 +494,154 @@ pub struct User {
     #[serde(default, deserialize_with = "de_string_or_num")]
     pub email: String,
     #[serde(default, deserialize_with = "de_string_or_num")]
+    pub username: String,
+    #[serde(
+        default,
+        skip_serializing_if = "String::is_empty",
+        deserialize_with = "de_string_or_num"
+    )]
+    pub password_hash: String,
+    #[serde(default, deserialize_with = "de_string_or_num")]
     pub phone: String,
     #[serde(default, deserialize_with = "de_string_or_num")]
     pub address: String,
+    #[serde(default, deserialize_with = "de_saved_addresses_lenient")]
+    pub saved_addresses: Vec<SavedAddress>,
     #[serde(default, deserialize_with = "de_string_or_num")]
     pub branch: String,
     #[serde(default, deserialize_with = "de_string_or_num")]
     pub status: String,
     #[serde(default, deserialize_with = "de_string_or_num")]
     pub last_login: String,
+}
+
+impl User {
+    pub fn public_clone(&self) -> Self {
+        let mut out = self.clone();
+        out.password_hash.clear();
+        out
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomerSession {
+    pub token: String,
+    pub user: User,
+    #[serde(rename = "expiresAt", default, deserialize_with = "de_i64_lenient")]
+    pub expires_at: i64,
+}
+
+fn default_audience() -> String {
+    "all".to_string()
+}
+
+fn default_ann_category() -> String {
+    "info".to_string()
+}
+
+fn default_discount_type() -> String {
+    "fixed".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Announcement {
+    #[serde(default, deserialize_with = "de_string_or_num")]
+    pub id: String,
+    #[serde(default, deserialize_with = "de_string_or_num")]
+    pub title: String,
+    #[serde(default, deserialize_with = "de_string_or_num")]
+    pub message: String,
+    #[serde(default = "default_ann_category", deserialize_with = "de_string_or_num")]
+    pub category: String,
+    #[serde(default = "default_audience", deserialize_with = "de_string_or_num")]
+    pub audience: String,
+    #[serde(default, deserialize_with = "de_string_or_num")]
+    pub target_emails: String,
+    #[serde(default, deserialize_with = "de_string_or_num")]
+    pub voucher_code: String,
+    #[serde(default = "default_discount_type", deserialize_with = "de_string_or_num")]
+    pub discount_type: String,
+    #[serde(default, deserialize_with = "de_i64_lenient")]
+    pub discount_value: i64,
+    #[serde(default, deserialize_with = "de_i64_lenient")]
+    pub min_order: i64,
+    #[serde(default, deserialize_with = "de_string_or_num")]
+    pub expires_at: String,
+    #[serde(default = "default_true", deserialize_with = "de_bool_default_true")]
+    pub active: bool,
+    #[serde(default, deserialize_with = "de_string_or_num")]
+    pub created_at: String,
+    #[serde(default, deserialize_with = "de_string_or_num")]
+    pub created_by: String,
+}
+
+impl Announcement {
+    pub fn is_specific(&self) -> bool {
+        self.audience.trim().eq_ignore_ascii_case("specific")
+    }
+
+    pub fn is_expired(&self, today_ymd: &str) -> bool {
+        let exp = self.expires_at.trim();
+        if exp.is_empty() || today_ymd.trim().is_empty() {
+            return false;
+        }
+        let exp_ymd: String = exp.chars().take(10).collect();
+        let today: String = today_ymd.trim().chars().take(10).collect();
+        exp_ymd.len() == 10 && today.len() == 10 && exp_ymd < today
+    }
+
+    pub fn matches_user(&self, user: Option<&User>) -> bool {
+        if !self.is_specific() {
+            return true;
+        }
+        let Some(u) = user else {
+            return false;
+        };
+        let email = u.email.trim().to_ascii_lowercase();
+        let uname = u.username.trim().trim_start_matches('@').to_ascii_lowercase();
+        self.target_emails.split(',').any(|raw| {
+            let t = raw.trim().to_ascii_lowercase();
+            let t_no_at = t.trim_start_matches('@');
+            !t.is_empty()
+                && ((!email.is_empty() && t == email)
+                    || (!uname.is_empty() && t_no_at == uname))
+        })
+    }
+
+    pub fn is_visible_to(&self, user: Option<&User>, today_ymd: &str) -> bool {
+        self.active && !self.is_expired(today_ymd) && self.matches_user(user)
+    }
+
+    pub fn has_voucher(&self) -> bool {
+        !self.voucher_code.trim().is_empty() && self.discount_value > 0
+    }
+
+    pub fn compute_discount(
+        &self,
+        subtotal: i64,
+        user: Option<&User>,
+        today_ymd: &str,
+    ) -> Result<i64, &'static str> {
+        if !self.active || !self.has_voucher() {
+            return Err("inactive");
+        }
+        if self.is_expired(today_ymd) {
+            return Err("expired");
+        }
+        if !self.matches_user(user) {
+            return Err("not_eligible");
+        }
+        if subtotal < self.min_order {
+            return Err("min_order");
+        }
+        let raw_disc = if self.discount_type.trim().eq_ignore_ascii_case("percent") {
+            let pct = self.discount_value.clamp(0, 100);
+            subtotal.saturating_mul(pct) / 100
+        } else {
+            self.discount_value.max(0)
+        };
+        Ok(raw_disc.min(subtotal.max(0)))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -639,5 +826,61 @@ mod tests {
         let v = serde_json::to_value(&pwd).unwrap();
         assert_eq!(v["oldPassword"], "old");
         assert_eq!(v["newPassword"], "new");
+    }
+
+    #[test]
+    fn test_announcement_audience_and_voucher_discount() {
+        let user_json = r#"{
+            "id": "USR-1",
+            "name": "Budi",
+            "email": "budi@test.com",
+            "username": "budisolo",
+            "saved_addresses": "[{\"id\":\"ADR-1\",\"label\":\"Rumah\",\"address\":\"Jl. Solo 1\",\"is_default\":true}]"
+        }"#;
+        let user: User = serde_json::from_str(user_json).expect("parse user");
+        assert_eq!(user.saved_addresses.len(), 1);
+        assert_eq!(user.saved_addresses[0].label, "Rumah");
+
+        let ann = Announcement {
+            id: "ANN-1".into(),
+            title: "First User".into(),
+            message: "Welcome".into(),
+            category: "milestone".into(),
+            audience: "specific".into(),
+            target_emails: "budi@test.com, @other".into(),
+            voucher_code: "FIRST10".into(),
+            discount_type: "fixed".into(),
+            discount_value: 10000,
+            min_order: 25000,
+            expires_at: "2027-12-31".into(),
+            active: true,
+            created_at: String::new(),
+            created_by: String::new(),
+        };
+
+        assert!(!ann.is_visible_to(None, "2026-12-19"));
+        assert!(ann.is_visible_to(Some(&user), "2026-12-19"));
+        assert!(!ann.is_visible_to(Some(&user), "2028-01-01"));
+        assert_eq!(
+            ann.compute_discount(30000, Some(&user), "2026-12-19"),
+            Ok(10000)
+        );
+        assert_eq!(
+            ann.compute_discount(20000, Some(&user), "2026-12-19"),
+            Err("min_order")
+        );
+        assert_eq!(
+            ann.compute_discount(30000, None, "2026-12-19"),
+            Err("not_eligible")
+        );
+
+        let pct = Announcement {
+            audience: "all".into(),
+            discount_type: "percent".into(),
+            discount_value: 20,
+            min_order: 0,
+            ..ann
+        };
+        assert_eq!(pct.compute_discount(50000, None, "2026-12-19"), Ok(10000));
     }
 }

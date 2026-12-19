@@ -678,7 +678,7 @@ export function getTier1Part1Tests() {
     try {
       await bctx.goto(`${ctx.baseUrl}/`, { waitIdleMs: 250 });
       await bctx.click("[data-theme-toggle]");
-      await sleep(80);
+      await sleep(250);
       const darkState = await bctx.evalJs(() => ({
         ls: localStorage.getItem("lessfille_astryx_theme"),
         attr: document.documentElement.getAttribute("data-astryx-colors"),
@@ -687,12 +687,12 @@ export function getTier1Part1Tests() {
       }));
       eq(darkState.ls, "Dark");
       eq(darkState.attr, "Dark");
-      eq(darkState.bg, "rgb(17, 17, 18)");
+      eq(darkState.bg, "rgb(20, 17, 15)");
       eq(darkState.pressed, "true");
       await bctx.click("[data-theme-toggle]");
-      await sleep(80);
+      await sleep(250);
       eq(await bctx.evalJs(() => document.documentElement.getAttribute("data-astryx-colors")), null);
-      eq(await bctx.evalJs(() => getComputedStyle(document.body).backgroundColor), "rgb(241, 244, 247)");
+      eq(await bctx.evalJs(() => getComputedStyle(document.body).backgroundColor), "rgb(255, 253, 247)");
       bctx.assertClean();
     } finally {
       await bctx.dispose();

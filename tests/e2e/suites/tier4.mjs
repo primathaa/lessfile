@@ -261,11 +261,11 @@ export function getTier4Tests() {
     }
   }, { timeoutMs: 150000 });
 
-  add("T4-J06", "F12,F13,F14,F15,F16,F17,F18,F19", "Mobile Responsive & /ui-ux-pro-max Full Matrix Journey across all 8 Admin Pages", async (ctx) => {
+  add("T4-J06", "F12,F13,F14,F15,F16,F17,F18,F19", "Mobile Responsive & /ui-ux-pro-max Full Matrix Journey across all 9 Admin Pages", async (ctx) => {
     const bctx = await ctx.chrome.newContext();
     try {
       await loginAdminUi(bctx, ctx.baseUrl);
-      const pages = ["home.html", "barang.html", "uang.html", "jam.html", "user.html", "pengaturan.html", "audit.html"];
+      const pages = ["home.html", "barang.html", "uang.html", "jam.html", "user.html", "pengumuman.html", "pengaturan.html", "audit.html"];
       for (const vp of [{ width: 375, height: 812, mobile: true }, { width: 1440, height: 900, mobile: false }]) {
         await bctx.setViewport(vp);
         for (const [lang, theme] of [["en", "dark"], ["id", "light"]]) {
@@ -296,6 +296,114 @@ export function getTier4Tests() {
       bctx.assertClean();
     } finally {
       await bctx.dispose();
+    }
+  });
+
+  add("T4-J07", "F08,F09,F10,F11,F12,F18", "No admin links, official logo, optional member register/voucher/saved-address checkout, and targeted announcements", async (ctx) => {
+    const bctx = await ctx.chrome.newContext();
+    const guestCtx = await ctx.chrome.newContext();
+    try {
+      // 1. Zero admin/ links on customer pages & official logo loads cleanly
+      for (const p of ["/", "/cart/", "/user/profil.html", "/user/riwayat.html"]) {
+        await bctx.goto(`${ctx.baseUrl}${p}`, { waitIdleMs: 250 });
+        const adminLinks = await bctx.evalJs(() =>
+          Array.from(document.querySelectorAll("a[href]")).filter((a) => (a.getAttribute("href") || "").includes("admin/")).length
+        );
+        eq(adminLinks, 0, `customer page ${p} must not link to admin/`);
+        const logoOk = await bctx.evalJs(() => {
+          const imgs = Array.from(document.querySelectorAll("img[src*='lessfille-logo.jpg']"));
+          return imgs.length > 0 && imgs.every((i) => i.complete && i.naturalWidth > 0);
+        });
+        ok(logoOk, `official logo must load on ${p}`);
+      }
+
+      // 2. Member optional registration & welcome voucher inside notification modal
+      await bctx.goto(`${ctx.baseUrl}/`, { waitIdleMs: 250 });
+      await bctx.click("#user-auth-btn");
+      await bctx.waitForSelector("[data-auth-tab='register']");
+      await bctx.click("[data-auth-tab='register']");
+      await bctx.fill("#reg-name", "Member QA");
+      await bctx.fill("#reg-username", "memberqa");
+      await bctx.fill("#reg-email", "memberqa@test.com");
+      await bctx.fill("#reg-phone", "08123456789");
+      await bctx.fill("#reg-password", "rahasia123");
+      await bctx.click("#lf-register-form button[type='submit']");
+      await bctx.waitFor(() => (document.getElementById("user-auth-btn")?.textContent || "").includes("@memberqa"));
+
+      await bctx.click("#user-notif-btn");
+      await bctx.waitFor(() => !document.getElementById("user-notif-modal").hidden);
+      includes(await bctx.evalJs(() => document.getElementById("user-notif-dialog").textContent), "WELCOME5K");
+      await bctx.click("#user-notif-modal button[aria-label='Close']");
+
+      // 3. Saved address in user/profil.html
+      await bctx.goto(`${ctx.baseUrl}/user/profil.html`, { waitIdleMs: 250 });
+      await bctx.fill("#addr-label", "Kos QA");
+      await bctx.fill("#addr-recipient", "Member QA");
+      await bctx.fill("#addr-full", "Jl. Slamet Riyadi No. 99 Solo");
+      await bctx.select("#addr-branch", "LessFille 1 – Colomadu");
+      await bctx.click("#add-address-form button[type='submit']");
+      await bctx.waitFor(() => (document.getElementById("saved-addresses-list")?.textContent || "").includes("Kos QA"));
+
+      // 4. Saved address & voucher discount in cart/
+      await bctx.goto(`${ctx.baseUrl}/`, { waitIdleMs: 250 });
+      await bctx.click("[data-code='0047'] [data-add-item]");
+      await bctx.goto(`${ctx.baseUrl}/cart/`, { waitIdleMs: 300 });
+      eq(await bctx.evalJs(() => document.getElementById("saved-address-wrap").hidden), false);
+      includes(await bctx.evalJs(() => document.getElementById("delivery-address").value), "Jl. Slamet Riyadi");
+      await bctx.fill("#voucher-code-input", "WELCOME5K");
+      await bctx.click("#apply-voucher-btn");
+      await bctx.waitFor(() => !document.getElementById("summary-discount-row").hidden);
+      includes(await bctx.evalJs(() => document.getElementById("summary-discount").textContent), "5.000");
+      includes(await bctx.evalJs(() => document.getElementById("summary-total").textContent), "21.000");
+
+      // 5. Admin pengumuman.html creates general + targeted announcements (same local origin storage)
+      await loginAdminUi(bctx, ctx.baseUrl);
+      const admLogoOk = await bctx.evalJs(() => {
+        const img = document.querySelector("img[src*='lessfille-logo.jpg']");
+        return Boolean(img && img.complete && img.naturalWidth > 0);
+      });
+      ok(admLogoOk, "official logo must load on admin shell");
+
+      await bctx.goto(`${ctx.baseUrl}/admin/pengumuman.html`, { waitIdleMs: 250 });
+      // General
+      await bctx.click("#add-ann-btn");
+      await bctx.fill("#ann-title", "Pengumuman Umum QA");
+      await bctx.fill("#ann-message", "Info untuk semua pelanggan.");
+      await bctx.select("#ann-audience", "all");
+      await bctx.click("#ann-form button[type='submit']");
+      await bctx.waitFor(() => (document.getElementById("ann-tbody")?.textContent || "").includes("Pengumuman Umum QA"));
+
+      // Targeted
+      await bctx.click("#add-ann-btn");
+      await bctx.fill("#ann-title", "Voucher Khusus QA");
+      await bctx.fill("#ann-message", "Hanya untuk memberqa@test.com.");
+      await bctx.select("#ann-audience", "specific");
+      await bctx.fill("#ann-targets", "memberqa@test.com");
+      await bctx.click("#ann-form button[type='submit']");
+      await bctx.waitFor(() => (document.getElementById("ann-tbody")?.textContent || "").includes("Voucher Khusus QA"));
+
+      // Verify member sees BOTH
+      await bctx.goto(`${ctx.baseUrl}/`, { waitIdleMs: 250 });
+      await bctx.click("#user-notif-btn");
+      await bctx.waitFor(() => !document.getElementById("user-notif-modal").hidden);
+      const memberNotifText = await bctx.evalJs(() => document.getElementById("user-notif-dialog").textContent || "");
+      includes(memberNotifText, "Pengumuman Umum QA");
+      includes(memberNotifText, "Voucher Khusus QA");
+
+      // Verify fresh guest sees ONLY general seeded/public announcements, never memberqa's targeted WELCOME5K/milestone
+      await guestCtx.goto(`${ctx.baseUrl}/`, { waitIdleMs: 300 });
+      await guestCtx.click("#user-notif-btn");
+      await guestCtx.waitFor(() => !document.getElementById("user-notif-modal").hidden);
+      const guestNotifText = await guestCtx.evalJs(() => document.getElementById("user-notif-dialog").textContent || "");
+      eq(guestNotifText.includes("Voucher Khusus QA"), false, "guest must not see targeted announcement");
+      eq(guestNotifText.includes("FIRSTUSER10"), false, "guest must not see budi targeted voucher");
+      includes(guestNotifText, "LESSFILLE5K");
+
+      bctx.assertClean();
+      guestCtx.assertClean();
+    } finally {
+      await bctx.dispose();
+      await guestCtx.dispose();
     }
   });
 

@@ -158,13 +158,13 @@ fn render_home(shell: &AdminShell, state: &HomeState) {
                 {
                     "label": shell.i18n.t("admin.home.chartIn"),
                     "data": data_in,
-                    "backgroundColor": "#16587B",
+                    "backgroundColor": "#C81922",
                     "borderRadius": 6
                 },
                 {
                     "label": shell.i18n.t("admin.home.chartOut"),
                     "data": data_out,
-                    "backgroundColor": "#84B3CE",
+                    "backgroundColor": "#F5B400",
                     "borderRadius": 6
                 }
             ]

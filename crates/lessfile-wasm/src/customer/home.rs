@@ -9,6 +9,7 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Event, HtmlAnchorElement, HtmlButtonElement, HtmlElement, HtmlImageElement, HtmlInputElement};
 
+use crate::customer::account;
 use crate::customer::bridge::{
     mount_maintenance_banner, record_customer_order, RecordOrderInput, RecordOrderOutcome,
 };
@@ -812,17 +813,40 @@ fn populate_inspector_branches(ctx: &HomeCtx) {
     }
 
     let saved = storage::get_saved_user_profile();
+    let session_user = storage::get_customer_session().map(|s| s.user);
+    let preferred_branch = session_user
+        .as_ref()
+        .and_then(|u| {
+            u.saved_addresses
+                .iter()
+                .find(|a| a.is_default && !a.branch.is_empty())
+                .map(|a| a.branch.clone())
+                .or_else(|| {
+                    if u.branch.is_empty() {
+                        None
+                    } else {
+                        Some(u.branch.clone())
+                    }
+                })
+        })
+        .unwrap_or_else(|| saved.branch.clone());
+    let preferred_name = session_user
+        .as_ref()
+        .map(|u| u.name.clone())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| saved.name.clone());
+
     if !previous.is_empty() {
         select.set_value(&previous);
-    } else if !saved.branch.is_empty() && data.branches.iter().any(|b| b.name == saved.branch) {
-        select.set_value(&saved.branch);
+    } else if !preferred_branch.is_empty() && data.branches.iter().any(|b| b.name == preferred_branch) {
+        select.set_value(&preferred_branch);
     } else if let Some(first) = data.branches.first() {
         select.set_value(&first.name);
     }
 
     if let Some(name_input) = dom::input_by_id("inspector-customer-name") {
-        if name_input.value().is_empty() && !saved.name.is_empty() {
-            name_input.set_value(&saved.name);
+        if name_input.value().is_empty() && !preferred_name.is_empty() {
+            name_input.set_value(&preferred_name);
         }
     }
 }
@@ -1028,10 +1052,13 @@ async fn handle_inspector_checkout(ctx: HomeCtx) {
         } else {
             Some(&customer_name)
         },
+        delivery_address: None,
         order_type_key: &order_mode,
         payment_method_key: None,
         items: &wa_items,
         subtotal: totals.subtotal,
+        voucher_code: None,
+        discount_idr: 0,
         general_notes: None,
     };
 
@@ -1039,10 +1066,13 @@ async fn handle_inspector_checkout(ctx: HomeCtx) {
     let msg = format_whatsapp_message(&order, &dict, ctx.i18n.lang());
     let wa_raw = data.business.contact.whatsapp.as_deref().unwrap_or("");
     let wa_url = build_whatsapp_url(wa_raw, &msg);
+    let session_email = storage::get_customer_session()
+        .map(|s| s.user.email)
+        .unwrap_or_default();
 
     let rec_res = record_customer_order(RecordOrderInput {
         customer_name,
-        customer_email: String::new(),
+        customer_email: session_email,
         phone: String::new(),
         address: String::new(),
         branch: branch_val,
@@ -1344,10 +1374,18 @@ pub async fn boot(base_path: String) {
     let theme = ThemeState::new_customer();
     let cart = CartStore::new();
 
+    let acct = account::mount_account_controls(i18n.clone(), base_path.clone());
     i18n.mount_toggle("#lang-toggle");
     theme.mount_toggle("[data-theme-toggle]", &i18n);
     i18n.apply_static_translations();
     theme.sync_buttons(&i18n);
+
+    {
+        let i18n_boot_m = i18n.clone();
+        spawn_local(async move {
+            mount_maintenance_banner(&i18n_boot_m).await;
+        });
+    }
 
     let ctx = HomeCtx {
         state: Rc::new(RefCell::new(HomeState {
@@ -1362,6 +1400,13 @@ pub async fn boot(base_path: String) {
         theme: theme.clone(),
         cart: cart.clone(),
     };
+
+    {
+        let ctx_a = ctx.clone();
+        acct.on_change(move || {
+            populate_inspector_branches(&ctx_a);
+        });
+    }
 
     let search_desktop = dom::input_by_id("menu-search");
     let search_mobile = dom::input_by_id("menu-search-mobile");
@@ -1485,7 +1530,6 @@ pub async fn boot(base_path: String) {
         Ok(data) => {
             ctx.state.borrow_mut().data = Some(data);
             render_all(&ctx);
-            mount_maintenance_banner(&ctx.i18n).await;
         }
         Err(err) => {
             if let Some(container) = dom::by_id("menu-container") {

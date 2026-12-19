@@ -5,6 +5,7 @@ pub mod home;
 pub mod jam;
 pub mod login;
 pub mod pengaturan;
+pub mod pengumuman;
 pub mod shell;
 pub mod toast;
 pub mod uang;

@@ -102,6 +102,11 @@ pub fn boot_admin_user() {
 }
 
 #[wasm_bindgen]
+pub fn boot_admin_pengumuman() {
+    admin::pengumuman::boot();
+}
+
+#[wasm_bindgen]
 pub fn boot_admin_pengaturan() {
     admin::pengaturan::boot();
 }

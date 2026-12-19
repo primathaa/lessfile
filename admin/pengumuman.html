@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="id" data-admin-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pengumuman &amp; Voucher — Admin Chicken LessFille Solo</title>
+    <link rel="icon" type="image/jpeg" href="../assets/img/lessfille-logo.jpg" />
+    <script>try{if(localStorage.getItem("lessfille_admin_theme")==="dark")document.documentElement.setAttribute("data-admin-theme","dark");}catch(_){}</script>
+    <link rel="stylesheet" href="../assets/css/base.css" />
+    <link rel="stylesheet" href="../assets/css/layout.css" />
+    <link rel="stylesheet" href="../assets/css/components.css" />
+  </head>
+  <body>
+    <div class="admin-shell">
+      <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+      <aside id="admin-sidebar" class="admin-sidebar"></aside>
+
+      <div class="admin-main-wrap">
+        <header id="admin-topbar" class="admin-topbar"></header>
+        <div id="admin-maint-banner" class="maintenance-bar" hidden></div>
+
+        <main id="main-content" class="admin-content">
+          <section class="grid-12 mb-4" aria-label="KPI Pengumuman">
+            <article class="kpi-card col-3">
+              <span class="kpi-label" data-i18n="admin.pengumuman.kpiTotal">Total Pengumuman</span>
+              <strong id="ann-kpi-total" class="kpi-value tabular-nums">0</strong>
+            </article>
+            <article class="kpi-card is-success col-3">
+              <span class="kpi-label" data-i18n="admin.pengumuman.kpiGeneral">Umum (Semua User)</span>
+              <strong id="ann-kpi-general" class="kpi-value tabular-nums">0</strong>
+            </article>
+            <article class="kpi-card is-accent col-3">
+              <span class="kpi-label" data-i18n="admin.pengumuman.kpiSpecific">Tertentu (Target)</span>
+              <strong id="ann-kpi-specific" class="kpi-value tabular-nums">0</strong>
+            </article>
+            <article class="kpi-card is-warning col-3">
+              <span class="kpi-label" data-i18n="admin.pengumuman.kpiVouchers">Voucher Aktif</span>
+              <strong id="ann-kpi-vouchers" class="kpi-value tabular-nums">0</strong>
+            </article>
+          </section>
+
+          <div class="card">
+            <div class="toolbar">
+              <div class="toolbar-group" style="flex:1;">
+                <input id="ann-search" type="search" class="form-control" style="max-width:260px;" data-i18n-placeholder="admin.pengumuman.searchPlaceholder" data-i18n-aria="admin.pengumuman.searchPlaceholder" placeholder="Cari judul, isi, kode voucher..." />
+                <select id="ann-audience-filter" class="form-control" style="max-width:170px;" data-i18n-aria="admin.pengumuman.colAudience" aria-label="Target User">
+                  <option value="" data-i18n="admin.pengumuman.allAudiences">Semua Target</option>
+                  <option value="all" data-i18n="admin.pengumuman.audAll">Umum (Semua)</option>
+                  <option value="specific" data-i18n="admin.pengumuman.audSpecific">User Tertentu</option>
+                </select>
+                <select id="ann-category-filter" class="form-control" style="max-width:170px;" data-i18n-aria="admin.pengumuman.colCategory" aria-label="Kategori">
+                  <option value="" data-i18n="admin.pengumuman.allCategories">Semua Kategori</option>
+                  <option value="info" data-i18n="notif.catInfo">Info</option>
+                  <option value="update" data-i18n="notif.catUpdate">Update</option>
+                  <option value="promo" data-i18n="notif.catPromo">Promo</option>
+                  <option value="voucher" data-i18n="notif.catVoucher">Voucher</option>
+                  <option value="maintenance" data-i18n="notif.catMaintenance">Pemeliharaan</option>
+                  <option value="milestone" data-i18n="notif.catMilestone">Spesial</option>
+                </select>
+              </div>
+              <button type="button" id="add-ann-btn" class="btn btn-primary btn-sm" data-i18n="admin.pengumuman.addBtn">+ Tambah Pengumuman</button>
+            </div>
+
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th data-i18n="admin.pengumuman.colTitle">Judul &amp; Pesan</th>
+                    <th data-i18n="admin.pengumuman.colCategory">Kategori</th>
+                    <th data-i18n="admin.pengumuman.colAudience">Target User</th>
+                    <th data-i18n="admin.pengumuman.colVoucher">Voucher</th>
+                    <th data-i18n="admin.pengumuman.colActive">Aktif</th>
+                    <th data-i18n="admin.pengumuman.colActions">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="ann-tbody">
+                  <tr><td colspan="6"><div class="skeleton"></div></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <div id="ann-modal-backdrop" class="modal-backdrop">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="ann-modal-title" style="max-width:620px;">
+        <div class="modal-header">
+          <h2 id="ann-modal-title" class="card-title" data-i18n="admin.pengumuman.modalAddTitle">Pengumuman / Voucher Baru</h2>
+          <button type="button" id="close-ann-modal" class="btn btn-ghost btn-sm" data-i18n-aria="admin.close" aria-label="Tutup">×</button>
+        </div>
+        <form id="ann-form">
+          <input id="ann-id" type="hidden" />
+          <div class="form-group">
+            <label for="ann-title" class="form-label" data-i18n="admin.pengumuman.labelTitle">Judul</label>
+            <input id="ann-title" type="text" class="form-control" required />
+          </div>
+          <div class="form-group">
+            <label for="ann-message" class="form-label" data-i18n="admin.pengumuman.labelMessage">Isi Pesan</label>
+            <textarea id="ann-message" rows="3" class="form-control" required></textarea>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="ann-category" class="form-label" data-i18n="admin.pengumuman.labelCategory">Kategori</label>
+              <select id="ann-category" class="form-control">
+                <option value="info" data-i18n="notif.catInfo">Info</option>
+                <option value="update" data-i18n="notif.catUpdate">Update</option>
+                <option value="promo" data-i18n="notif.catPromo">Promo</option>
+                <option value="voucher" data-i18n="notif.catVoucher">Voucher</option>
+                <option value="maintenance" data-i18n="notif.catMaintenance">Pemeliharaan</option>
+                <option value="milestone" data-i18n="notif.catMilestone">Spesial</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="ann-audience" class="form-label" data-i18n="admin.pengumuman.labelAudience">Target Penerima</label>
+              <select id="ann-audience" class="form-control">
+                <option value="all" data-i18n="admin.pengumuman.audAll">Umum (Semua)</option>
+                <option value="specific" data-i18n="admin.pengumuman.audSpecific">User Tertentu</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="ann-targets-wrap" class="form-group" hidden>
+            <label for="ann-targets" class="form-label" data-i18n="admin.pengumuman.labelTargets">Target Email / @username (pisahkan dengan koma)</label>
+            <input id="ann-targets" type="text" class="form-control" placeholder="budi@gmail.com, @sari" />
+            <div style="font-size:0.76rem;color:var(--ink-muted);margin-top:4px;" data-i18n="admin.pengumuman.pickUsersHint">Klik member terdaftar untuk tambah/hapus:</div>
+            <div id="ann-user-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;"></div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="ann-voucher-code" class="form-label" data-i18n="admin.pengumuman.labelVoucherCode">Kode Voucher (Opsional)</label>
+              <input id="ann-voucher-code" type="text" class="form-control" placeholder="LESSFILLE5K" />
+            </div>
+            <div class="form-group">
+              <label for="ann-discount-type" class="form-label" data-i18n="admin.pengumuman.labelDiscountType">Tipe Diskon</label>
+              <select id="ann-discount-type" class="form-control">
+                <option value="fixed" data-i18n="admin.pengumuman.optFixed">Nominal (Rp)</option>
+                <option value="percent" data-i18n="admin.pengumuman.optPercent">Persen (%)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="ann-discount-value" class="form-label" data-i18n="admin.pengumuman.labelDiscountVal">Nilai Diskon</label>
+              <input id="ann-discount-value" type="number" min="0" class="form-control" value="0" />
+            </div>
+            <div class="form-group">
+              <label for="ann-min-order" class="form-label" data-i18n="admin.pengumuman.labelMinOrder">Min. Belanja (Rp)</label>
+              <input id="ann-min-order" type="number" min="0" class="form-control" value="0" />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="ann-expires-at" class="form-label" data-i18n="admin.pengumuman.labelExpires">Berlaku Sampai (Opsional)</label>
+              <input id="ann-expires-at" type="date" class="form-control" />
+            </div>
+            <div class="form-group" style="justify-content:center;">
+              <label class="toggle-row" for="ann-active" style="cursor:pointer;">
+                <span class="form-label" style="margin:0;" data-i18n="admin.pengumuman.colActive">Aktif</span>
+                <input id="ann-active" type="checkbox" class="toggle-input" checked />
+              </label>
+            </div>
+          </div>
+
+          <div class="modal-footer">
+            <button type="button" id="cancel-ann-modal" class="btn btn-ghost" data-i18n="admin.cancel">Batal</button>
+            <button type="submit" class="btn btn-primary" data-i18n="admin.pengumuman.saveBtn">Simpan Pengumuman</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script type="module" src="../assets/js/pengumuman.js"></script>
+  </body>
+</html>

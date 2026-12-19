@@ -1,3 +1,4 @@
+pub mod account;
 pub mod bridge;
 pub mod cart;
 pub mod cart_store;

@@ -3,9 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#FF2C2C" />
+    <meta name="theme-color" content="#C81922" />
     <title>Cart — Chicken LessFille Solo</title>
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%23FF2C2C%27/%3E%3Ctext x=%2716%27 y=%2721%27 text-anchor=%27middle%27 font-family=%27sans-serif%27 font-size=%2714%27 font-weight=%27800%27 fill=%27white%27%3ELF%3C/text%3E%3C/svg%3E" />
+    <link rel="icon" type="image/jpeg" href="../assets/img/lessfille-logo.jpg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -13,17 +13,20 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="../css/style.css" />
+    <link rel="stylesheet" href="../css/brand.css" />
   </head>
   <body class="bg-bg-body text-text-primary antialiased">
     <header class="sticky top-0 z-40 border-b border-border-default bg-bg-surface/95 backdrop-blur-md">
       <div class="mx-auto flex max-w-[1140px] items-center justify-between gap-2 px-3.5 py-2 sm:px-5 md:min-h-[64px] lg:px-6">
         <div class="flex min-w-0 items-center gap-2.5">
           <a href="../#menu" class="flex min-w-0 items-center gap-2">
-            <span
-              class="inline-flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-[6px] sm:rounded-[var(--radius-element)] bg-accent text-[11px] sm:text-xs font-extrabold text-on-accent"
-              aria-hidden="true"
-              >LF</span
-            >
+            <img
+              src="../assets/img/lessfille-logo.jpg"
+              alt="Chicken LessFille Solo"
+              width="32"
+              height="32"
+              class="lf-logo-img lf-logo-sm"
+            />
             <div class="min-w-0">
               <div id="brand-name-header" class="truncate text-xs sm:text-base font-extrabold text-text-primary"></div>
               <div class="text-[10px] sm:text-[11px] font-medium text-text-secondary" data-i18n="shell.subtitle">Astryx Ordering</div>
@@ -54,6 +57,7 @@
         </div>
 
         <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div id="lf-account-controls" class="lf-header-controls"></div>
           <div id="lang-toggle" class="ax-segmented"></div>
           <button
             type="button"
@@ -104,6 +108,11 @@
           <h2 class="mb-4 text-sm sm:text-base font-extrabold text-text-primary" data-i18n="cart.checkoutTitle"></h2>
 
           <form id="checkout-form" class="space-y-4" novalidate>
+            <div id="saved-address-wrap" class="space-y-1.5" hidden>
+              <label for="saved-address-select" class="block text-xs font-extrabold text-text-primary" data-i18n="cart.savedAddressLabel">Alamat Tersimpan</label>
+              <select id="saved-address-select" class="ax-select"></select>
+            </div>
+
             <div class="space-y-1.5">
               <label for="branch-select" class="block text-xs font-extrabold text-text-primary" data-i18n="cart.branchLabel"></label>
               <select id="branch-select" class="ax-select" required></select>
@@ -135,6 +144,17 @@
                 data-i18n-placeholder="cart.emailPlaceholder"
                 autocomplete="email"
               />
+            </div>
+
+            <div class="space-y-1.5">
+              <label for="delivery-address" class="block text-xs font-extrabold text-text-primary" data-i18n="cart.deliveryAddressLabel">Alamat Pengantaran (Opsional)</label>
+              <textarea
+                id="delivery-address"
+                rows="2"
+                class="ax-textarea"
+                data-i18n-placeholder="cart.deliveryAddressPlaceholder"
+                autocomplete="street-address"
+              ></textarea>
             </div>
 
             <div class="space-y-1.5">
@@ -175,6 +195,23 @@
               ></textarea>
             </div>
 
+            <div class="space-y-1.5">
+              <label for="voucher-code-input" class="block text-xs font-extrabold text-text-primary" data-i18n="voucher.label">Kode Voucher</label>
+              <div class="lf-voucher-row">
+                <input
+                  id="voucher-code-input"
+                  type="text"
+                  class="ax-input min-h-[40px] py-2 text-xs"
+                  data-i18n-placeholder="voucher.placeholder"
+                  placeholder="LESSFILLE5K"
+                  autocomplete="off"
+                />
+                <button id="apply-voucher-btn" type="button" class="ax-btn ax-btn-yellow min-h-[40px] px-3.5 text-xs shrink-0" data-i18n="voucher.applyBtn">Pakai</button>
+                <button id="remove-voucher-btn" type="button" class="ax-btn ax-btn-outline min-h-[40px] px-3 text-xs shrink-0" data-i18n="voucher.removeBtn" hidden>Hapus</button>
+              </div>
+              <p id="voucher-feedback" class="lf-feedback" hidden></p>
+            </div>
+
             <div class="space-y-2 border-y border-border-subtle py-3.5 text-xs sm:text-sm">
               <div class="flex items-center justify-between text-text-secondary">
                 <span data-i18n="cart.totalItems"></span>
@@ -183,6 +220,10 @@
               <div class="flex items-center justify-between text-text-secondary">
                 <span data-i18n="cart.subtotal"></span>
                 <strong id="summary-subtotal" class="font-bold text-text-primary tabular-nums">Rp 0</strong>
+              </div>
+              <div id="summary-discount-row" class="flex items-center justify-between text-success" hidden>
+                <span data-i18n="voucher.discountLabel">Diskon Voucher</span>
+                <strong id="summary-discount" class="font-bold tabular-nums">-Rp 0</strong>
               </div>
               <div class="flex items-center justify-between text-text-secondary">
                 <span data-i18n="shell.serviceFee"></span>
@@ -233,8 +274,6 @@
           <a href="../user/riwayat.html" class="hover:text-text-accent transition-colors" data-i18n="nav.historyFull">Riwayat Pesanan</a>
           <span aria-hidden="true">·</span>
           <a href="../user/profil.html" class="hover:text-text-accent transition-colors" data-i18n="nav.profile">Profil Saya</a>
-          <span aria-hidden="true">·</span>
-          <a href="../admin/" class="hover:text-text-accent transition-colors" data-i18n="nav.admin">Admin Panel</a>
         </nav>
       </div>
     </footer>
