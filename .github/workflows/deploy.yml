@@ -1,46 +1,82 @@
-name: Deploy LessFille to GitHub Pages
+name: Build and Deploy LessFille to GitHub Pages
 
 on:
   push:
+    branches:
+      - main
+  pull_request:
     branches:
       - main
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
+    name: Verify and build
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    env:
+      # Public Apps Script Web App URL (not a secret). Override via repository variable VITE_API_URL.
+      VITE_API_URL: ${{ vars.VITE_API_URL || 'https://script.google.com/macros/s/AKfycbwGMGC7AeHJ4wJCiknENoNW3SmXdMpHrJl2f0MKFARIXccekHgBrfZdAhV7zinK50muGw/exec' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
 
-      - name: Sync storefront data and images
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/lessfile-target
-        run: bash scripts/sync-assets.sh --ci
+      - name: Install dependencies
+        run: npm ci
 
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Backend tests (Code.gs v2)
+        working-directory: .
+        run: node --test tests/backend/*.test.mjs
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
 
       - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
-          path: "."
+          path: app/dist
 
+  deploy:
+    name: Deploy to GitHub Pages
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

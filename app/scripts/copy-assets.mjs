@@ -1,5 +1,4 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -11,6 +10,14 @@ function ensureDir(dir) {
   mkdirSync(dir, { recursive: true });
 }
 
+function requireFile(path) {
+  if (!existsSync(path)) {
+    console.error(`copy-assets: required file missing: ${path}`);
+    process.exit(1);
+  }
+}
+
+// "00046.webp" -> "0046.webp" so image lookup by 4-digit menu code always resolves.
 function normalizeFourDigitWebp(filename) {
   const match = /^0*(\d{1,5})\.webp$/i.exec(filename);
   if (!match) return null;
@@ -19,84 +26,43 @@ function normalizeFourDigitWebp(filename) {
   return `${String(num).padStart(4, '0')}.webp`;
 }
 
-// 1. Copy official data files (menu & business info)
+// 1. Official data files (menu + business profile)
 const dataSrc = join(repoRoot, 'data');
 const dataDst = join(publicDir, 'data');
+requireFile(join(dataSrc, 'lessfilemenu.txt'));
+requireFile(join(dataSrc, 'Chicken LessFille Solo.txt'));
 ensureDir(dataDst);
-if (existsSync(dataSrc)) {
-  for (const file of readdirSync(dataSrc)) {
-    if (file.endsWith('.txt')) {
-      copyFileSync(join(dataSrc, file), join(dataDst, file));
-    }
+for (const file of readdirSync(dataSrc)) {
+  if (file.endsWith('.txt')) {
+    copyFileSync(join(dataSrc, file), join(dataDst, file));
   }
 }
 
-// 2. Copy menu WebP images & ensure normalized 4-digit aliases (e.g. 00046.webp -> 0046.webp)
+// 2. Menu images named by menu code, plus normalized 4-digit aliases
 const materialSrc = join(repoRoot, 'material');
 const materialDst = join(publicDir, 'material');
+requireFile(materialSrc);
 ensureDir(materialDst);
-if (existsSync(materialSrc)) {
-  for (const file of readdirSync(materialSrc)) {
-    if (!file.toLowerCase().endsWith('.webp')) continue;
-    const srcPath = join(materialSrc, file);
-    copyFileSync(srcPath, join(materialDst, file));
-    const normalized = normalizeFourDigitWebp(file);
-    if (normalized && normalized !== file) {
-      copyFileSync(srcPath, join(materialDst, normalized));
-    }
+for (const file of readdirSync(materialSrc)) {
+  if (!file.toLowerCase().endsWith('.webp')) continue;
+  const srcPath = join(materialSrc, file);
+  copyFileSync(srcPath, join(materialDst, file));
+  const normalized = normalizeFourDigitWebp(file);
+  if (normalized && normalized !== file) {
+    copyFileSync(srcPath, join(materialDst, normalized));
   }
 }
 
-// 3. Copy official brand logo & create optimized <200KB WebP hero banner
+// 3. Brand assets (official logo + AI-generated hero banner, pre-optimized WebP)
+const brandSrc = join(repoRoot, 'brand');
 const imgDst = join(publicDir, 'img');
+requireFile(join(brandSrc, 'lessfille-logo.jpg'));
+requireFile(join(brandSrc, 'hero-banner.webp'));
 ensureDir(imgDst);
-const logoSrc = join(repoRoot, 'assets', 'img', 'lessfille-logo.jpg');
-if (existsSync(logoSrc)) {
-  copyFileSync(logoSrc, join(imgDst, 'lessfille-logo.jpg'));
-}
+copyFileSync(join(brandSrc, 'lessfille-logo.jpg'), join(imgDst, 'lessfille-logo.jpg'));
+copyFileSync(join(brandSrc, 'hero-banner.webp'), join(imgDst, 'hero-banner.webp'));
 
-const heroSrc = join(repoRoot, 'assets', 'hero-banner.jpg');
-const heroWebpDst = join(imgDst, 'hero-banner.webp');
-if (existsSync(heroSrc)) {
-  let converted = false;
-  try {
-    execFileSync(
-      'python3',
-      [
-        '-c',
-        `
-from PIL import Image
-img = Image.open(${JSON.stringify(heroSrc)}).convert("RGB")
-if img.width > 1280:
-    ratio = 1280.0 / img.width
-    img = img.resize((1280, int(img.height * ratio)), Image.Resampling.LANCZOS)
-img.save(${JSON.stringify(heroWebpDst)}, "WEBP", quality=78, method=6)
-`,
-      ],
-      { stdio: 'ignore' },
-    );
-    converted = existsSync(heroWebpDst);
-  } catch {
-    converted = false;
-  }
-
-  if (!converted) {
-    try {
-      execFileSync('cwebp', ['-q', '78', '-resize', '1280', '0', heroSrc, '-o', heroWebpDst], {
-        stdio: 'ignore',
-      });
-      converted = existsSync(heroWebpDst);
-    } catch {
-      converted = false;
-    }
-  }
-
-  if (!converted) {
-    copyFileSync(heroSrc, join(imgDst, 'hero-banner.jpg'));
-  }
-}
-
-// 4. Copy self-hosted Plus Jakarta Sans Variable .woff2 files for strict font-src 'self'
+// 4. Self-hosted Plus Jakarta Sans (.woff2) so CSP font-src 'self' holds
 const fontSrc = join(
   appRoot,
   'node_modules',
@@ -105,11 +71,10 @@ const fontSrc = join(
   'files',
 );
 const fontDst = join(publicDir, 'fonts', 'plus-jakarta-sans');
+requireFile(fontSrc);
 ensureDir(fontDst);
-if (existsSync(fontSrc)) {
-  for (const file of readdirSync(fontSrc)) {
-    if (file.endsWith('.woff2') && file.includes('latin')) {
-      copyFileSync(join(fontSrc, file), join(fontDst, file));
-    }
+for (const file of readdirSync(fontSrc)) {
+  if (file.endsWith('.woff2') && file.includes('latin')) {
+    copyFileSync(join(fontSrc, file), join(fontDst, file));
   }
 }
