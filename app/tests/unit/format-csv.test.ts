@@ -1,13 +1,17 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseCsv, parseProductsCsv, sanitizeCsvCellForExport, serializeCsv } from '@/lib/csv';
 import {
   computeVoucherDiscount,
   formatIdr,
+  isStoreOpenNowWib,
   normalizeMenuCode,
   normalizePhone,
   validateEmail,
   validateUsername,
 } from '@/lib/format';
+import { parseMenuTxt } from '@/lib/menu-parser';
 
 describe('Domain formatters, normalizers, and formula-safe CSV', () => {
   it('normalizes 1-5 digit menu codes into 4-digit strings', () => {
@@ -81,5 +85,36 @@ describe('Domain formatters, normalizers, and formula-safe CSV', () => {
     expect(res.items[0].code).toBe('0047');
     expect(res.errors).toHaveLength(3);
     expect(res.errors.map((e) => e.row)).toEqual([3, 4, 5]);
+  });
+
+  it('parses root lessfille-catalog.csv cleanly with all 46 official menu items', () => {
+    const csvText = readFileSync(resolve(process.cwd(), '../lessfille-catalog.csv'), 'utf-8');
+    const menuText = readFileSync(resolve(process.cwd(), '../data/lessfilemenu.txt'), 'utf-8');
+    const parsedCsv = parseProductsCsv(csvText);
+    const parsedMenu = parseMenuTxt(menuText).flatMap((c) => c.items);
+
+    expect(parsedCsv.errors).toHaveLength(0);
+    expect(parsedCsv.items).toHaveLength(46);
+    expect(parsedCsv.items).toHaveLength(parsedMenu.length);
+    for (const item of parsedCsv.items) {
+      expect(item.stock).toBe(50);
+      expect(item.status).toBe('Aktif');
+      expect(item.price).toBeGreaterThan(0);
+    }
+    expect(parsedCsv.items.map((i) => i.code)).toEqual(parsedMenu.map((i) => i.code));
+  });
+
+  it('evaluates real-time WIB operational hours accurately (Asia/Jakarta)', () => {
+    // 04:55 WIB (outside 10:00 - 21:30 WIB)
+    expect(isStoreOpenNowWib('10:00 - 21:30 WIB', new Date('2026-12-21T04:55:00+07:00'))).toBe(false);
+    // 09:59 WIB -> closed; 10:00 WIB -> open
+    expect(isStoreOpenNowWib('10:00–22:00', new Date('2026-12-21T09:59:00+07:00'))).toBe(false);
+    expect(isStoreOpenNowWib('10:00–22:00', new Date('2026-12-21T10:00:00+07:00'))).toBe(true);
+    // 21:59 WIB -> open; 22:00 WIB -> closed
+    expect(isStoreOpenNowWib('10:00-22:00', new Date('2026-12-21T21:59:00+07:00'))).toBe(true);
+    expect(isStoreOpenNowWib('10:00-22:00', new Date('2026-12-21T22:00:00+07:00'))).toBe(false);
+    // Overnight window 18:00 - 02:00
+    expect(isStoreOpenNowWib('18:00 - 02:00', new Date('2026-12-21T01:30:00+07:00'))).toBe(true);
+    expect(isStoreOpenNowWib('18:00 - 02:00', new Date('2026-12-21T02:00:00+07:00'))).toBe(false);
   });
 });

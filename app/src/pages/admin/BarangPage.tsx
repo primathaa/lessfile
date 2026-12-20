@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Database,
   Download,
   Package,
   Pencil,
@@ -33,6 +34,7 @@ import {
 } from '@/lib/csv';
 import { formatIdr, menuImageSrc, normalizeMenuCode } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
+import { parseMenuTxt } from '@/lib/menu-parser';
 import { SWR_POLICIES, invalidateSwrKey, useSwrQuery } from '@/lib/swr';
 import type { ProductItem, ProductStatus } from '@/lib/types';
 
@@ -90,10 +92,11 @@ export default function BarangPage() {
   const [deletingTarget, setDeletingTarget] = useState<ProductItem | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  // CSV Import State
+  // CSV Import & Default Catalog Seed State
   const [importOpen, setImportOpen] = useState(false);
   const [csvPreview, setCsvPreview] = useState<ProductCsvParseResult | null>(null);
   const [importing, setImporting] = useState(false);
+  const [loadingDefaultCatalog, setLoadingDefaultCatalog] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const products = useMemo(() => productsQuery.data ?? [], [productsQuery.data]);
@@ -317,6 +320,65 @@ export default function BarangPage() {
     }
   };
 
+  const handleLoadDefaultCatalog = async () => {
+    if (!token || loadingDefaultCatalog) return;
+    setLoadingDefaultCatalog(true);
+    try {
+      const response = await fetch(`${import.meta.env.BASE_URL}data/lessfilemenu.txt`, {
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        throw new Error(t('admin.barang.loadDefaultError'));
+      }
+      const rawText = await response.text();
+      const parsedCategories = parseMenuTxt(rawText);
+      const items = parsedCategories.flatMap((cat) =>
+        cat.items.map((item) => ({
+          code: item.code,
+          name: item.name,
+          category: item.categoryTitle,
+          variant: item.variant || 'Regular',
+          price: item.price,
+          stock: 50,
+          status: 'Aktif' as ProductStatus,
+        })),
+      );
+
+      if (items.length === 0) {
+        throw new Error(t('admin.barang.loadDefaultError'));
+      }
+
+      const res = await apiRequest<{ imported: number; updated: number }>(
+        '/admin/products/import',
+        {
+          method: 'POST',
+          token,
+          authScope: 'admin',
+          body: { items },
+        },
+      );
+      invalidateSwrKey('products');
+      await productsQuery.refresh(true);
+      pushToast(
+        t('admin.barang.importedToast', {
+          imported: res.imported,
+          updated: res.updated,
+        }),
+        'success',
+      );
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error && err.message
+            ? err.message
+            : t('common.networkError');
+      pushToast(msg, 'error');
+    } finally {
+      setLoadingDefaultCatalog(false);
+    }
+  };
+
   const columns = useMemo<TableColumn<ProductItem>[]>(
     () => [
       {
@@ -432,6 +494,16 @@ export default function BarangPage() {
           <Button
             size="sm"
             variant="outline"
+            loading={loadingDefaultCatalog}
+            disabled={importing}
+            leftIcon={<Database className="w-4 h-4" aria-hidden="true" />}
+            onClick={() => void handleLoadDefaultCatalog()}
+          >
+            {t('admin.barang.loadDefaultBtn')}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
             leftIcon={<Upload className="w-4 h-4" aria-hidden="true" />}
             onClick={() => {
               setCsvPreview(null);
@@ -523,8 +595,25 @@ export default function BarangPage() {
           icon={<Package className="w-5 h-5" aria-hidden="true" />}
           title={t('admin.barang.emptyTitle')}
           description={t('admin.barang.emptyDesc')}
-          actionLabel={t('admin.barang.addBtn')}
-          onAction={openCreateModal}
+          actions={
+            <>
+              {products.length === 0 ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={loadingDefaultCatalog}
+                  disabled={importing}
+                  leftIcon={<Database className="w-4 h-4" aria-hidden="true" />}
+                  onClick={() => void handleLoadDefaultCatalog()}
+                >
+                  {t('admin.barang.loadDefaultBtn')}
+                </Button>
+              ) : null}
+              <Button variant="outline" size="sm" onClick={openCreateModal}>
+                {t('admin.barang.addBtn')}
+              </Button>
+            </>
+          }
         />
       ) : (
         <>

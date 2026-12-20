@@ -638,7 +638,7 @@ export function CartPage() {
               noValidate
               className="lg:col-span-5 flex flex-col gap-4 min-w-0"
             >
-              <Card className="flex flex-col gap-3.5">
+              <Card className="p-5 flex flex-col gap-4">
                 <h2 className="text-[16px] font-bold m-0">{t('cart.checkoutTitle')}</h2>
 
                 {memberUser && memberUser.saved_addresses.length > 0 ? (
@@ -790,73 +790,75 @@ export function CartPage() {
                 </Field>
 
                 <div
-                  className="p-3 rounded-[var(--radius-element)] flex flex-col gap-1.5"
+                  className="p-4 rounded-[var(--radius-element)] flex flex-col gap-2"
                   style={{
                     backgroundColor: 'var(--color-bg-muted)',
                     border: '1px solid var(--color-border-subtle)',
                   }}
                 >
-                  <div className="flex items-center justify-between text-[13px]">
+                  <div className="flex items-center justify-between gap-2 text-[13px]">
                     <span style={{ color: 'var(--color-text-secondary)' }}>
                       {t('cart.subtotalItems', { count: totalQty })}
                     </span>
-                    <span className="ax-tabular font-semibold">{formatIdr(subtotal)}</span>
+                    <span className="ax-tabular font-semibold whitespace-nowrap shrink-0">{formatIdr(subtotal)}</span>
                   </div>
                   {discountIdr > 0 ? (
                     <div
-                      className="flex items-center justify-between text-[13px]"
+                      className="flex items-center justify-between gap-2 text-[13px]"
                       style={{ color: 'var(--color-success)' }}
                     >
-                      <span>
+                      <span className="min-w-0 truncate">
                         {t('voucher.discountLabel')} ({voucherCode})
                       </span>
-                      <span className="ax-tabular font-semibold">-{formatIdr(discountIdr)}</span>
+                      <span className="ax-tabular font-semibold whitespace-nowrap shrink-0">-{formatIdr(discountIdr)}</span>
                     </div>
                   ) : null}
                   <div
-                    className="flex items-center justify-between pt-2 mt-1 text-[16px] font-extrabold"
+                    className="flex items-center justify-between gap-2 pt-2.5 mt-1 text-[16px] font-extrabold"
                     style={{ borderTop: '1px solid var(--color-border-default)' }}
                   >
                     <span>{t('cart.total')}</span>
-                    <span className="ax-tabular" style={{ color: 'var(--color-text-accent)' }}>
+                    <span className="ax-tabular whitespace-nowrap shrink-0" style={{ color: 'var(--color-text-accent)' }}>
                       {formatIdr(finalTotal)}
                     </span>
                   </div>
                 </div>
 
-                {submitError || isMaintenance ? (
-                  <div
-                    role="alert"
-                    className="p-3 rounded-[var(--radius-element)] flex items-start gap-2 text-[13px] font-medium"
-                    style={{
-                      backgroundColor: 'var(--color-error-muted)',
-                      color: 'var(--color-error)',
-                      border: '1px solid var(--color-error)',
-                    }}
+                <div className="flex flex-col gap-4 pt-1">
+                  {submitError || isMaintenance ? (
+                    <div
+                      role="alert"
+                      className="p-3.5 rounded-[var(--radius-element)] flex items-start gap-2.5 text-[13px] font-medium leading-snug"
+                      style={{
+                        backgroundColor: 'var(--color-error-muted)',
+                        color: 'var(--color-error)',
+                        border: '1px solid var(--color-error)',
+                      }}
+                    >
+                      <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                      <span>{submitError || t('cart.maintenanceBlocked')}</span>
+                    </div>
+                  ) : null}
+
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="lg"
+                    fullWidth
+                    loading={submitting}
+                    disabled={isMaintenance}
+                    leftIcon={<MessageCircle className="w-4 h-4" aria-hidden="true" />}
                   >
-                    <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-                    <span>{submitError || t('cart.maintenanceBlocked')}</span>
-                  </div>
-                ) : null}
+                    {submitting ? t('cart.submittingOrder') : t('cart.sendWhatsApp')}
+                  </Button>
 
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="lg"
-                  fullWidth
-                  loading={submitting}
-                  disabled={isMaintenance}
-                  leftIcon={<MessageCircle className="w-4 h-4" aria-hidden="true" />}
-                >
-                  {submitting ? t('cart.submittingOrder') : t('cart.sendWhatsApp')}
-                </Button>
-
-                <p
-                  className="text-[11px] m-0 text-center leading-relaxed"
-                  style={{ color: 'var(--color-text-secondary)' }}
-                >
-                  {t('cart.paymentNote')}
-                </p>
+                  <p
+                    className="text-[12px] m-0 px-1 text-center leading-relaxed"
+                    style={{ color: 'var(--color-text-secondary)' }}
+                  >
+                    {t('cart.paymentNote')}
+                  </p>
+                </div>
               </Card>
             </form>
           </div>

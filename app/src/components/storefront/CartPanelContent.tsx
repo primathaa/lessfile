@@ -210,7 +210,7 @@ export function CartPanelContent({ onNavigateToCart }: CartPanelContentProps) {
           />
 
           <div
-            className="p-3 rounded-[var(--radius-element)] flex flex-col gap-1.5"
+            className="p-3.5 rounded-[var(--radius-element)] flex flex-col gap-2"
             style={{
               backgroundColor: 'var(--color-bg-surface)',
               border: '1px solid var(--color-border-subtle)',
@@ -234,7 +234,7 @@ export function CartPanelContent({ onNavigateToCart }: CartPanelContentProps) {
               </div>
             ) : null}
             <div
-              className="flex items-center justify-between pt-2 mt-1 text-[15px] font-bold"
+              className="flex items-center justify-between pt-2.5 mt-1 text-[15px] font-bold"
               style={{ borderTop: '1px solid var(--color-border-subtle)' }}
             >
               <span>{t('cart.total')}</span>
@@ -244,16 +244,18 @@ export function CartPanelContent({ onNavigateToCart }: CartPanelContentProps) {
             </div>
           </div>
 
-          <Button
-            variant="primary"
-            size="lg"
-            fullWidth
-            disabled={isMaintenance}
-            rightIcon={<ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />}
-            onClick={goCheckout}
-          >
-            {t('shell.checkoutWa')}
-          </Button>
+          <div className="pt-1">
+            <Button
+              variant="primary"
+              size="lg"
+              fullWidth
+              disabled={isMaintenance}
+              rightIcon={<ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />}
+              onClick={goCheckout}
+            >
+              {t('shell.checkoutWa')}
+            </Button>
+          </div>
         </>
       )}
     </div>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -26,7 +26,7 @@ import {
   useTheme,
 } from '@/components/ui';
 import { useCartStore } from '@/lib/cart-store';
-import { formatIdr } from '@/lib/format';
+import { formatIdr, isStoreOpenNowWib } from '@/lib/format';
 import { useI18n, type Locale } from '@/lib/i18n';
 import { useStorefrontData } from '@/lib/storefront-data';
 import { usePresence } from '@/lib/use-presence';
@@ -66,6 +66,32 @@ export function StorefrontShell({
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
   const [tabletCartOpen, setTabletCartOpen] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const isWithinOpenHours = useMemo(
+    () => isStoreOpenNowWib(settings.open_hours, new Date(nowMs)),
+    [settings.open_hours, nowMs],
+  );
+  const outletStatus: 'maintenance' | 'open' | 'closed' = isMaintenance
+    ? 'maintenance'
+    : isWithinOpenHours
+      ? 'open'
+      : 'closed';
+  const outletBadgeTone =
+    outletStatus === 'open' ? 'success' : outletStatus === 'maintenance' ? 'warning' : 'danger';
+  const outletStatusLabel =
+    outletStatus === 'open'
+      ? t('shell.openNow')
+      : outletStatus === 'maintenance'
+        ? t('maintenance.title')
+        : t('shell.closedNow');
 
   const isCatalogHome = location.pathname === '/' || location.pathname === '';
   const isCartRoute = location.pathname.startsWith('/cart');
@@ -160,12 +186,29 @@ export function StorefrontShell({
                 className="text-[11px] leading-tight flex items-center gap-1.5 min-w-0 pl-0.5"
                 style={{ color: 'var(--color-text-secondary)' }}
               >
-                <span
-                  className="ax-live-dot"
-                  aria-hidden="true"
-                  style={{ color: isMaintenance ? 'var(--color-warning)' : 'var(--color-success)' }}
-                />
-                <span className="truncate min-w-0">{t('shell.mobileSubtitle')}</span>
+                {outletStatus === 'open' ? (
+                  <span
+                    className="ax-live-dot"
+                    aria-hidden="true"
+                    style={{ color: 'var(--color-success)' }}
+                  />
+                ) : (
+                  <span
+                    className="inline-block w-2 h-2 rounded-full shrink-0"
+                    aria-hidden="true"
+                    style={{
+                      backgroundColor:
+                        outletStatus === 'maintenance'
+                          ? 'var(--color-warning)'
+                          : 'var(--color-error)',
+                    }}
+                  />
+                )}
+                <span className="truncate min-w-0">
+                  {outletStatus === 'closed'
+                    ? `${t('shell.closedNow')} · ${settings.open_hours}`
+                    : t('shell.mobileSubtitle')}
+                </span>
               </div>
             </div>
           </Link>
@@ -220,7 +263,7 @@ export function StorefrontShell({
       <div className="ax-storefront-shell flex-1">
         {/* Left Navigation Sidebar (>= 1024px) */}
         <aside
-          className="hidden lg:flex flex-col justify-between sticky top-0 ax-h-dvh p-4 overflow-y-auto"
+          className="hidden lg:flex flex-col justify-between gap-5 sticky top-0 ax-h-dvh p-4 overflow-y-auto"
           style={{
             backgroundColor: 'var(--color-bg-surface)',
             borderRight: '1px solid var(--color-border-subtle)',
@@ -345,43 +388,51 @@ export function StorefrontShell({
 
           {/* Outlet Status Card */}
           <div
-            className="p-3.5 rounded-[var(--radius-container)] flex flex-col gap-2"
+            className="p-4 rounded-[var(--radius-container)] flex flex-col gap-2.5"
             style={{
               backgroundColor: 'var(--color-bg-muted)',
               border: '1px solid var(--color-border-subtle)',
             }}
           >
-            <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center justify-between flex-wrap gap-x-2 gap-y-2">
               <span
                 className="text-[11px] font-bold uppercase tracking-wider shrink-0"
                 style={{ color: 'var(--color-text-secondary)' }}
               >
                 {t('shell.outletInfo')}
               </span>
-              <Badge tone={isMaintenance ? 'warning' : 'success'} className="px-2">
+              <Badge tone={outletBadgeTone} className="px-2.5 py-1 shrink-0">
                 <span className="inline-flex items-center gap-1.5">
-                  <span
-                    className="ax-live-dot"
-                    aria-hidden="true"
-                    style={{ width: '6px', height: '6px' }}
-                  />
-                  <span>{isMaintenance ? t('maintenance.title') : t('shell.openNow')}</span>
+                  {outletStatus === 'open' ? (
+                    <span
+                      className="ax-live-dot"
+                      aria-hidden="true"
+                      style={{ width: '6px', height: '6px' }}
+                    />
+                  ) : (
+                    <span
+                      className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                      aria-hidden="true"
+                      style={{ backgroundColor: 'currentColor' }}
+                    />
+                  )}
+                  <span>{outletStatusLabel}</span>
                 </span>
               </Badge>
             </div>
-            <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+            <div className="flex items-center gap-2 text-[12px] font-semibold">
               <MapPin className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-text-accent)' }} aria-hidden="true" />
               <span className="truncate">{t('shell.region')}</span>
             </div>
             <div
-              className="flex items-center gap-1.5 text-[12px]"
+              className="flex items-center gap-2 text-[12px]"
               style={{ color: 'var(--color-text-secondary)' }}
             >
               <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">{settings.open_hours}</span>
             </div>
             <div
-              className="text-[11px] pt-1 border-t border-[var(--color-border-default)]"
+              className="text-[11px] leading-relaxed pt-2.5 mt-0.5 border-t border-[var(--color-border-default)]"
               style={{ color: 'var(--color-text-secondary)' }}
             >
               {t('shell.refillInfo')}

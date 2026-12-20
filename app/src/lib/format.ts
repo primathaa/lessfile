@@ -23,6 +23,59 @@ export function todayJakartaYmd(): string {
   }).format(new Date());
 }
 
+/**
+ * Evaluates whether the outlet is currently open in Asia/Jakarta (WIB) time
+ * against a configured range like "10:00 - 21:30 WIB" or "10:00–22:00".
+ */
+export function isStoreOpenNowWib(
+  openHours: string | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  const raw = String(openHours ?? '').trim();
+  const match = /(\d{1,2})\s*[:.]\s*(\d{2})\s*[–—-]\s*(\d{1,2})\s*[:.]\s*(\d{2})/.exec(raw);
+  if (!match) return true;
+
+  const startH = Number.parseInt(match[1], 10);
+  const startM = Number.parseInt(match[2], 10);
+  const endH = Number.parseInt(match[3], 10);
+  const endM = Number.parseInt(match[4], 10);
+
+  if (
+    startH < 0 ||
+    startH > 23 ||
+    startM < 0 ||
+    startM > 59 ||
+    endH < 0 ||
+    endH > 24 ||
+    endM < 0 ||
+    endM > 59 ||
+    (endH === 24 && endM > 0)
+  ) {
+    return true;
+  }
+
+  const startMin = startH * 60 + startM;
+  const endMin = endH * 60 + endM;
+  if (startMin === endMin) return true;
+
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jakarta',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+
+  const hourVal = Number.parseInt(parts.find((p) => p.type === 'hour')?.value ?? '0', 10) % 24;
+  const minVal = Number.parseInt(parts.find((p) => p.type === 'minute')?.value ?? '0', 10);
+  const nowMin = hourVal * 60 + minVal;
+
+  if (startMin < endMin) {
+    return nowMin >= startMin && nowMin < endMin;
+  }
+  // Overnight window (e.g. 18:00 - 02:00)
+  return nowMin >= startMin || nowMin < endMin;
+}
+
 export function formatJakartaDateTime(iso: string, locale: 'id' | 'en' = 'id'): string {
   if (!iso) return '—';
   const d = new Date(iso);

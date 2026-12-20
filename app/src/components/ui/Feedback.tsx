@@ -12,6 +12,7 @@ export interface EmptyStateProps {
   description?: string;
   actionLabel?: string;
   onAction?: () => void;
+  actions?: React.ReactNode;
   compact?: boolean;
 }
 
@@ -21,6 +22,7 @@ export function EmptyState({
   description,
   actionLabel,
   onAction,
+  actions,
   compact = false,
 }: EmptyStateProps) {
   return (
@@ -53,7 +55,9 @@ export function EmptyState({
           {description}
         </p>
       ) : null}
-      {actionLabel && onAction ? (
+      {actions ? (
+        <div className="flex items-center justify-center gap-2 flex-wrap">{actions}</div>
+      ) : actionLabel && onAction ? (
         <Button variant="outline" size="sm" onClick={onAction}>
           {actionLabel}
         </Button>
