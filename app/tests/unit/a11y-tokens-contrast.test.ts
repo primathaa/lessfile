@@ -81,6 +81,11 @@ describe('Astryx unified tokens, WCAG 2.2 AA contrast & reduced motion (E-01, E-
     expect(baseCss).toContain('@media (prefers-reduced-motion: reduce)');
     expect(baseCss).toContain('@media (prefers-reduced-motion: reduce) and (pointer: coarse)');
     expect(baseCss).toContain('opacity 200ms linear');
+    expect(baseCss).toContain('@keyframes ax-ken-burns');
+    expect(baseCss).toContain('@keyframes ax-live-pulse');
+    expect(baseCss).toContain('@keyframes ax-shimmer');
+    expect(baseCss).toContain('.ax-live-dot::after');
+    expect(baseCss).toContain('.ax-skeleton::after');
   });
 
   it('meets WCAG 2.2 AA contrast (>= 4.5:1 normal text, >= 3:1 semantic badges) in both Light and Dark themes', () => {

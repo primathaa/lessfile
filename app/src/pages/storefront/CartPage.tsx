@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle,
   ArrowLeft,
-  CheckCircle2,
   Copy,
   ExternalLink,
   MessageCircle,
@@ -11,6 +11,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { AX_DURATION, AX_EASE } from '@/lib/motion-tokens';
 import { VoucherField } from '@/components/VoucherField';
 import { StorefrontShell } from '@/components/storefront/StorefrontShell';
 import {
@@ -41,6 +42,64 @@ import { useI18n } from '@/lib/i18n';
 import { useStorefrontData } from '@/lib/storefront-data';
 import type { TransactionItem } from '@/lib/types';
 import { buildWhatsAppOrderMessage, buildWhatsAppUrl } from '@/lib/whatsapp';
+
+function CheckoutSuccessIcon() {
+  const prefersReducedMotion = useReducedMotion();
+
+  return (
+    <div
+      className="relative w-12 h-12 rounded-full flex items-center justify-center shrink-0"
+      style={{
+        backgroundColor: 'var(--color-success-muted)',
+        color: 'var(--color-success)',
+      }}
+      aria-hidden="true"
+    >
+      {!prefersReducedMotion ? (
+        <motion.span
+          className="pointer-events-none absolute inset-0 rounded-full"
+          style={{ border: '2px solid var(--color-success)' }}
+          initial={{ scale: 0.88, opacity: 0.5 }}
+          animate={{ scale: 1.55, opacity: 0 }}
+          transition={{ duration: 0.78, ease: AX_EASE.entrance }}
+        />
+      ) : null}
+      <svg
+        width="28"
+        height="28"
+        viewBox="0 0 28 28"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <motion.circle
+          cx="14"
+          cy="14"
+          r="11.5"
+          stroke="currentColor"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          initial={prefersReducedMotion ? false : { pathLength: 0, opacity: 0.25 }}
+          animate={{ pathLength: 1, opacity: 1 }}
+          transition={{ duration: AX_DURATION.medium, ease: AX_EASE.entrance }}
+        />
+        <motion.path
+          d="M9.2 14.3L12.6 17.7L19 10.8"
+          stroke="currentColor"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          initial={prefersReducedMotion ? false : { pathLength: 0, opacity: 0 }}
+          animate={{ pathLength: 1, opacity: 1 }}
+          transition={{
+            delay: prefersReducedMotion ? 0 : 0.14,
+            duration: AX_DURATION.fastMax,
+            ease: AX_EASE.entrance,
+          }}
+        />
+      </svg>
+    </div>
+  );
+}
 
 export function CartPage() {
   const { t, tc } = useI18n();
@@ -326,29 +385,27 @@ export function CartPage() {
         </div>
 
         {completedOrder ? (
-          <Card elevated className="flex flex-col gap-4 p-5 sm:p-6">
-            <div className="flex items-start gap-3">
-              <div
-                className="w-11 h-11 rounded-full flex items-center justify-center shrink-0"
-                style={{
-                  backgroundColor: 'var(--color-success-muted)',
-                  color: 'var(--color-success)',
-                }}
-              >
-                <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
+          <motion.div
+            key={completedOrder.tx.id}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: AX_DURATION.fastMax, ease: AX_EASE.entrance }}
+          >
+            <Card elevated className="flex flex-col gap-4 p-5 sm:p-6">
+              <div className="flex items-start gap-3">
+                <CheckoutSuccessIcon />
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-[18px] font-extrabold m-0">
+                    {t('cart.orderSuccessTitle')}
+                  </h2>
+                  <p
+                    className="text-[13px] m-0 mt-1"
+                    style={{ color: 'var(--color-text-secondary)' }}
+                  >
+                    {t('cart.orderSuccessDesc')}
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0 flex-1">
-                <h2 className="text-[18px] font-extrabold m-0">
-                  {t('cart.orderSuccessTitle')}
-                </h2>
-                <p
-                  className="text-[13px] m-0 mt-1"
-                  style={{ color: 'var(--color-text-secondary)' }}
-                >
-                  {t('cart.orderSuccessDesc')}
-                </p>
-              </div>
-            </div>
 
             <div
               className="p-3.5 rounded-[var(--radius-element)] flex items-center justify-between gap-2 flex-wrap"
@@ -415,6 +472,7 @@ export function CartPage() {
               </Link>
             </div>
           </Card>
+          </motion.div>
         ) : null}
 
         {items.length === 0 && !completedOrder ? (

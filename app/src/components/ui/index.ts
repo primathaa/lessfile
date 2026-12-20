@@ -11,3 +11,4 @@ export * from './Table';
 export * from './Calendar';
 export * from './LoginSplit';
 export * from './ErrorBoundary';
+export * from './PopCountBadge';

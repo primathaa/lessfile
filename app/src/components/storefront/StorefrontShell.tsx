@@ -15,7 +15,16 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import { Badge, Button, IconButton, Input, SegmentedControl, Sheet, useTheme } from '@/components/ui';
+import {
+  Badge,
+  Button,
+  IconButton,
+  Input,
+  PopCountBadge,
+  SegmentedControl,
+  Sheet,
+  useTheme,
+} from '@/components/ui';
 import { useCartStore } from '@/lib/cart-store';
 import { formatIdr } from '@/lib/format';
 import { useI18n, type Locale } from '@/lib/i18n';
@@ -130,7 +139,7 @@ export function StorefrontShell({
         <div className="h-[56px] px-3 flex items-center justify-between gap-2">
           <Link
             to="/"
-            className="flex items-center gap-2.5 min-w-[112px] min-h-[44px] flex-1 no-underline overflow-hidden"
+            className="flex items-center gap-2.5 min-w-0 min-h-[44px] flex-1 no-underline"
           >
             <img
               src={logoSrc}
@@ -140,7 +149,7 @@ export function StorefrontShell({
               className="w-9 h-9 rounded-full object-cover shrink-0"
               style={{ border: '2px solid var(--color-sunflare)' }}
             />
-            <div className="min-w-[96px] overflow-hidden">
+            <div className="min-w-0 flex-1">
               <div
                 className="text-[14px] font-extrabold leading-tight truncate"
                 style={{ color: 'var(--color-text-primary)' }}
@@ -148,10 +157,15 @@ export function StorefrontShell({
                 {settings.store_name || t('shell.brandName')}
               </div>
               <div
-                className="text-[11px] leading-tight truncate"
+                className="text-[11px] leading-tight flex items-center gap-1.5 min-w-0 pl-0.5"
                 style={{ color: 'var(--color-text-secondary)' }}
               >
-                {t('shell.mobileSubtitle')}
+                <span
+                  className="ax-live-dot"
+                  aria-hidden="true"
+                  style={{ color: isMaintenance ? 'var(--color-warning)' : 'var(--color-success)' }}
+                />
+                <span className="truncate min-w-0">{t('shell.mobileSubtitle')}</span>
               </div>
             </div>
           </Link>
@@ -337,15 +351,22 @@ export function StorefrontShell({
               border: '1px solid var(--color-border-subtle)',
             }}
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-1.5">
               <span
-                className="text-[11px] font-bold uppercase tracking-wider"
+                className="text-[11px] font-bold uppercase tracking-wider shrink-0"
                 style={{ color: 'var(--color-text-secondary)' }}
               >
                 {t('shell.outletInfo')}
               </span>
-              <Badge tone={isMaintenance ? 'warning' : 'success'}>
-                {isMaintenance ? t('maintenance.title') : t('shell.openNow')}
+              <Badge tone={isMaintenance ? 'warning' : 'success'} className="px-2">
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="ax-live-dot"
+                    aria-hidden="true"
+                    style={{ width: '6px', height: '6px' }}
+                  />
+                  <span>{isMaintenance ? t('maintenance.title') : t('shell.openNow')}</span>
+                </span>
               </Badge>
             </div>
             <div className="flex items-center gap-1.5 text-[12px] font-semibold">
@@ -517,7 +538,8 @@ export function StorefrontShell({
             }}
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <span
+              <PopCountBadge
+                count={totalQty}
                 className="ax-tabular min-w-[28px] h-[28px] px-1.5 rounded-full text-[12px] font-extrabold inline-flex items-center justify-center shrink-0"
                 style={{
                   backgroundColor: 'var(--color-sunflare)',
@@ -525,7 +547,7 @@ export function StorefrontShell({
                 }}
               >
                 {totalQty}
-              </span>
+              </PopCountBadge>
               <div className="text-left min-w-0">
                 <div
                   className="text-[12px] font-semibold truncate"
@@ -615,7 +637,8 @@ export function StorefrontShell({
             <div className="relative">
               <ShoppingBag className="w-4 h-4 shrink-0" aria-hidden="true" />
               {totalQty > 0 ? (
-                <span
+                <PopCountBadge
+                  count={totalQty}
                   className="ax-tabular absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full text-[10px] font-extrabold flex items-center justify-center"
                   style={{
                     backgroundColor: 'var(--color-sunflare)',
@@ -623,7 +646,7 @@ export function StorefrontShell({
                   }}
                 >
                   {totalQty > 99 ? '99+' : totalQty}
-                </span>
+                </PopCountBadge>
               ) : null}
             </div>
             <span className="text-[11px] font-semibold leading-tight truncate max-w-full">

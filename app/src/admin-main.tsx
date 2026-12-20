@@ -1,5 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { MotionConfig } from 'motion/react';
 import { AdminApp } from '@/AdminApp';
 import { cleanupLegacyStorage, restoreSpaRedirect } from '@/lib/auth';
 import '@/styles/base.css';
@@ -11,7 +12,9 @@ const rootEl = document.getElementById('admin-root');
 if (rootEl) {
   ReactDOM.createRoot(rootEl).render(
     <React.StrictMode>
-      <AdminApp />
+      <MotionConfig reducedMotion="user">
+        <AdminApp />
+      </MotionConfig>
     </React.StrictMode>,
   );
 }

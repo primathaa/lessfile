@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { X } from 'lucide-react';
+import { motion, useDragControls, type PanInfo } from 'motion/react';
 import { usePresence } from '@/lib/use-presence';
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
@@ -205,6 +206,7 @@ export function Sheet({
 }: SheetProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const dragControls = useDragControls();
   const { mounted, state } = usePresence(open, 175);
   useModalAccessibility(open, onClose, panelRef);
 
@@ -212,6 +214,69 @@ export function Sheet({
 
   const isBottom = side === 'bottom';
   const isLeft = side === 'left';
+
+  const handleBottomDragEnd = (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+    if (info.offset.y > 90 || info.velocity.y > 480) {
+      onClose();
+    }
+  };
+
+  const sheetHeaderAndBody = (
+    <>
+      {isBottom ? (
+        <div
+          className="flex justify-center pt-2.5 pb-1.5 shrink-0 touch-none cursor-grab active:cursor-grabbing select-none"
+          aria-hidden="true"
+          onPointerDown={(e) => dragControls.start(e)}
+        >
+          <span
+            className="w-11 h-1.5 rounded-full"
+            style={{ backgroundColor: 'var(--color-border-default)' }}
+          />
+        </div>
+      ) : null}
+
+      <div
+        className={`flex items-center justify-between gap-3 px-4 py-3 shrink-0 ${
+          isBottom ? 'touch-none cursor-grab active:cursor-grabbing select-none' : ''
+        }`}
+        style={{ borderBottom: '1px solid var(--color-border-subtle)' }}
+        onPointerDown={isBottom ? (e) => dragControls.start(e) : undefined}
+      >
+        <h2
+          id={titleId}
+          className="text-[16px] font-bold m-0 truncate"
+          style={{ color: 'var(--color-text-primary)' }}
+        >
+          {title}
+        </h2>
+        <button
+          type="button"
+          aria-label={closeLabel}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={onClose}
+          className="ax-pressable inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-[40px] md:min-h-[40px] -my-1 -mr-1 rounded-[var(--radius-element)] cursor-pointer hover:opacity-80"
+          style={{ color: 'var(--color-text-secondary)' }}
+        >
+          <X className="w-5 h-5" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="p-4 overflow-y-auto flex-1 min-h-0">{children}</div>
+
+      {footer ? (
+        <div
+          className="px-4 py-3 shrink-0"
+          style={{
+            borderTop: '1px solid var(--color-border-subtle)',
+            backgroundColor: 'var(--color-bg-surface)',
+          }}
+        >
+          {footer}
+        </div>
+      ) : null}
+    </>
+  );
 
   return (
     <div
@@ -225,74 +290,58 @@ export function Sheet({
         if (open && e.target === e.currentTarget) onClose();
       }}
     >
-      <div
-        ref={panelRef}
-        role={open ? 'dialog' : undefined}
-        aria-modal={open ? 'true' : undefined}
-        aria-labelledby={open ? titleId : undefined}
-        tabIndex={-1}
-        data-side={side}
-        data-state={state}
-        className={`ax-sheet-panel flex flex-col overflow-hidden ${
-          isBottom
-            ? 'w-full max-w-2xl rounded-t-[16px]'
-            : 'w-full max-w-[380px] ax-h-dvh'
-        }`}
-        style={{
-          maxHeight: isBottom ? 'min(90vh, 90dvh)' : undefined,
-          backgroundColor: 'var(--color-bg-popover)',
-          borderTop: isBottom ? '1px solid var(--color-border-default)' : undefined,
-          borderLeft: !isBottom && !isLeft ? '1px solid var(--color-border-default)' : undefined,
-          borderRight: isLeft ? '1px solid var(--color-border-default)' : undefined,
-          boxShadow: 'var(--shadow-high)',
-          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-        }}
-      >
-        {isBottom ? (
-          <div className="flex justify-center pt-2 pb-1 shrink-0" aria-hidden="true">
-            <span
-              className="w-10 h-1 rounded-full"
-              style={{ backgroundColor: 'var(--color-border-default)' }}
-            />
-          </div>
-        ) : null}
-
+      {isBottom ? (
         <div
-          className="flex items-center justify-between gap-3 px-4 py-3 shrink-0"
-          style={{ borderBottom: '1px solid var(--color-border-subtle)' }}
+          data-side="bottom"
+          data-state={state}
+          className="ax-sheet-panel w-full max-w-2xl flex justify-center"
         >
-          <h2
-            id={titleId}
-            className="text-[16px] font-bold m-0 truncate"
-            style={{ color: 'var(--color-text-primary)' }}
-          >
-            {title}
-          </h2>
-          <button
-            type="button"
-            aria-label={closeLabel}
-            onClick={onClose}
-            className="ax-pressable inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-[40px] md:min-h-[40px] -my-1 -mr-1 rounded-[var(--radius-element)] cursor-pointer hover:opacity-80"
-            style={{ color: 'var(--color-text-secondary)' }}
-          >
-            <X className="w-5 h-5" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="p-4 overflow-y-auto flex-1 min-h-0">{children}</div>
-
-        {footer ? (
-          <div
-            className="px-4 py-3 shrink-0"
+          <motion.div
+            ref={panelRef}
+            role={open ? 'dialog' : undefined}
+            aria-modal={open ? 'true' : undefined}
+            aria-labelledby={open ? titleId : undefined}
+            tabIndex={-1}
+            drag="y"
+            dragControls={dragControls}
+            dragListener={false}
+            dragConstraints={{ top: 0, bottom: 0 }}
+            dragElastic={{ top: 0.04, bottom: 0.65 }}
+            dragMomentum={false}
+            onDragEnd={handleBottomDragEnd}
+            className="flex flex-col overflow-hidden w-full rounded-t-[16px]"
             style={{
-              borderTop: '1px solid var(--color-border-subtle)',
-              backgroundColor: 'var(--color-bg-surface)',
+              maxHeight: 'min(90vh, 90dvh)',
+              backgroundColor: 'var(--color-bg-popover)',
+              borderTop: '1px solid var(--color-border-default)',
+              boxShadow: 'var(--shadow-high)',
+              paddingBottom: 'env(safe-area-inset-bottom, 0px)',
             }}
           >
-            {footer}
-          </div>
-        ) : null}
-      </div>
+            {sheetHeaderAndBody}
+          </motion.div>
+        </div>
+      ) : (
+        <div
+          ref={panelRef}
+          role={open ? 'dialog' : undefined}
+          aria-modal={open ? 'true' : undefined}
+          aria-labelledby={open ? titleId : undefined}
+          tabIndex={-1}
+          data-side={side}
+          data-state={state}
+          className="ax-sheet-panel flex flex-col overflow-hidden w-full max-w-[380px] ax-h-dvh"
+          style={{
+            backgroundColor: 'var(--color-bg-popover)',
+            borderLeft: !isLeft ? '1px solid var(--color-border-default)' : undefined,
+            borderRight: isLeft ? '1px solid var(--color-border-default)' : undefined,
+            boxShadow: 'var(--shadow-high)',
+            paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+          }}
+        >
+          {sheetHeaderAndBody}
+        </div>
+      )}
     </div>
   );
 }

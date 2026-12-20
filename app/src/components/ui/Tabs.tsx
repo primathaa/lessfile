@@ -1,4 +1,6 @@
 import React from 'react';
+import { motion } from 'motion/react';
+import { AX_SPRING_MOVE } from '@/lib/motion-tokens';
 
 export interface SegmentedOption<T extends string> {
   value: T;
@@ -90,25 +92,30 @@ export function SegmentedControl<T extends string>({
 export interface PillProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   active?: boolean;
   count?: number;
+  /** When set, the active background renders as a shared-layout indicator that glides between pills. */
+  indicatorLayoutId?: string;
 }
 
 export function Pill({
   active = false,
   count,
+  indicatorLayoutId,
   className = '',
   children,
   type = 'button',
   ...rest
 }: PillProps) {
+  const useIndicator = Boolean(indicatorLayoutId);
+
   return (
     <button
       type={type}
       aria-pressed={active}
-      className={`ax-pressable inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] min-w-[44px] px-3.5 rounded-[var(--radius-full)] text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${className}`}
+      className={`ax-pressable relative isolate inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] min-w-[44px] px-3.5 rounded-[var(--radius-full)] text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${className}`}
       style={
         active
           ? {
-              backgroundColor: 'var(--color-accent)',
+              backgroundColor: useIndicator ? 'var(--color-bg-surface)' : 'var(--color-accent)',
               color: 'var(--color-on-accent)',
               border: '1px solid var(--color-accent)',
             }
@@ -120,6 +127,15 @@ export function Pill({
       }
       {...rest}
     >
+      {useIndicator && active ? (
+        <motion.span
+          layoutId={indicatorLayoutId}
+          aria-hidden="true"
+          className="absolute -inset-px -z-10 rounded-[var(--radius-full)]"
+          style={{ backgroundColor: 'var(--color-accent)' }}
+          transition={AX_SPRING_MOVE}
+        />
+      ) : null}
       <span>{children}</span>
       {typeof count === 'number' ? (
         <span

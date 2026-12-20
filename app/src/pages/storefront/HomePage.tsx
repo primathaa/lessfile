@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { LayoutGroup, motion } from 'motion/react';
 import {
   CheckCircle2,
   ChevronLeft,
@@ -13,6 +14,7 @@ import {
   Sparkles,
   Store,
 } from 'lucide-react';
+import { AX_FILTER_ENTER } from '@/lib/motion-tokens';
 import {
   Badge,
   Button,
@@ -90,66 +92,71 @@ function CategoryPillBar({
   };
 
   return (
-    <div className="ax-pill-rail relative min-w-0">
-      <div
-        ref={scrollRef}
-        className="ax-no-scrollbar flex items-center gap-2 overflow-x-auto py-0.5 scroll-smooth"
-      >
-        <Pill
-          active={activeCategory === 'all'}
-          count={totalItemsCount}
-          onClick={() => onSelectCategory('all')}
+    <LayoutGroup id="storefront-category-pills">
+      <div className="ax-pill-rail relative min-w-0">
+        <motion.div
+          ref={scrollRef}
+          layoutScroll
+          className="ax-no-scrollbar flex items-center gap-2 overflow-x-auto py-0.5 scroll-smooth"
         >
-          {t('menu.allCategories')}
-        </Pill>
-        {categories.map((cat) => (
           <Pill
-            key={cat.key}
-            active={activeCategory === cat.key}
-            count={cat.items.length}
-            onClick={() => onSelectCategory(cat.key)}
+            active={activeCategory === 'all'}
+            count={totalItemsCount}
+            indicatorLayoutId="storefront-active-category-pill"
+            onClick={() => onSelectCategory('all')}
           >
-            {tc(cat.title)}
+            {t('menu.allCategories')}
           </Pill>
-        ))}
+          {categories.map((cat) => (
+            <Pill
+              key={cat.key}
+              active={activeCategory === cat.key}
+              count={cat.items.length}
+              indicatorLayoutId="storefront-active-category-pill"
+              onClick={() => onSelectCategory(cat.key)}
+            >
+              {tc(cat.title)}
+            </Pill>
+          ))}
+        </motion.div>
+
+        {/* Left edge fade & compact desktop scroll arrow */}
+        <div
+          aria-hidden="true"
+          className={`ax-pill-fade-left pointer-events-none absolute inset-y-0 left-0 w-12 transition-opacity duration-[var(--duration-fast)] ${
+            canScrollLeft ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+        {canScrollLeft ? (
+          <button
+            type="button"
+            aria-label={t('menu.scrollCategoriesLeft')}
+            onClick={() => scrollByDelta(-240)}
+            className="ax-pill-scroll-btn absolute left-1 inset-y-0 my-auto z-10"
+          >
+            <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+          </button>
+        ) : null}
+
+        {/* Right edge fade & compact desktop scroll arrow */}
+        <div
+          aria-hidden="true"
+          className={`ax-pill-fade-right pointer-events-none absolute inset-y-0 right-0 w-12 transition-opacity duration-[var(--duration-fast)] ${
+            canScrollRight ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+        {canScrollRight ? (
+          <button
+            type="button"
+            aria-label={t('menu.scrollCategoriesRight')}
+            onClick={() => scrollByDelta(240)}
+            className="ax-pill-scroll-btn absolute right-1 inset-y-0 my-auto z-10"
+          >
+            <ChevronRight className="w-4 h-4" aria-hidden="true" />
+          </button>
+        ) : null}
       </div>
-
-      {/* Left edge fade & compact desktop scroll arrow */}
-      <div
-        aria-hidden="true"
-        className={`ax-pill-fade-left pointer-events-none absolute inset-y-0 left-0 w-12 transition-opacity duration-[var(--duration-fast)] ${
-          canScrollLeft ? 'opacity-100' : 'opacity-0'
-        }`}
-      />
-      {canScrollLeft ? (
-        <button
-          type="button"
-          aria-label={t('menu.scrollCategoriesLeft')}
-          onClick={() => scrollByDelta(-240)}
-          className="ax-pill-scroll-btn absolute left-1 inset-y-0 my-auto z-10"
-        >
-          <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-        </button>
-      ) : null}
-
-      {/* Right edge fade & compact desktop scroll arrow */}
-      <div
-        aria-hidden="true"
-        className={`ax-pill-fade-right pointer-events-none absolute inset-y-0 right-0 w-12 transition-opacity duration-[var(--duration-fast)] ${
-          canScrollRight ? 'opacity-100' : 'opacity-0'
-        }`}
-      />
-      {canScrollRight ? (
-        <button
-          type="button"
-          aria-label={t('menu.scrollCategoriesRight')}
-          onClick={() => scrollByDelta(240)}
-          className="ax-pill-scroll-btn absolute right-1 inset-y-0 my-auto z-10"
-        >
-          <ChevronRight className="w-4 h-4" aria-hidden="true" />
-        </button>
-      ) : null}
-    </div>
+    </LayoutGroup>
   );
 }
 
@@ -609,7 +616,13 @@ export function HomePage() {
               }}
             />
           ) : (
-            <div className="flex flex-col gap-7">
+            <motion.div
+              key={activeCategory}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={AX_FILTER_ENTER}
+              className="flex flex-col gap-7"
+            >
               {filteredCategories.map((cat, catIndex) => (
                 <div key={cat.key} className="flex flex-col gap-3 min-w-0">
                   <div className="flex flex-col gap-1">
@@ -665,7 +678,7 @@ export function HomePage() {
                   )}
                 </div>
               ))}
-            </div>
+            </motion.div>
           )}
         </section>
 
