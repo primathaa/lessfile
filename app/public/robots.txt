@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /lessfile/
+Disallow: /lessfile/admin/
+Disallow: /lessfile/admin

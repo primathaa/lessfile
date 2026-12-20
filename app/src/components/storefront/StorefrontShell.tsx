@@ -1,0 +1,703 @@
+import React, { useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import {
+  AlertTriangle,
+  Bell,
+  Clock,
+  MapPin,
+  Moon,
+  PackageSearch,
+  Search,
+  ShoppingBag,
+  SlidersHorizontal,
+  Sun,
+  User,
+  UtensilsCrossed,
+  X,
+} from 'lucide-react';
+import { Badge, Button, IconButton, Input, SegmentedControl, Sheet, useTheme } from '@/components/ui';
+import { useCartStore } from '@/lib/cart-store';
+import { formatIdr } from '@/lib/format';
+import { useI18n, type Locale } from '@/lib/i18n';
+import { useStorefrontData } from '@/lib/storefront-data';
+import { CartPanelContent } from './CartPanelContent';
+import { NotificationsDrawer } from './NotificationsDrawer';
+
+export interface StorefrontShellProps {
+  children: React.ReactNode;
+  activeCategoryKey?: string;
+  onSelectCategory?: (key: string) => void;
+  searchQuery?: string;
+  onSearchChange?: (q: string) => void;
+}
+
+export function StorefrontShell({
+  children,
+  activeCategoryKey = 'all',
+  onSelectCategory,
+  searchQuery = '',
+  onSearchChange,
+}: StorefrontShellProps) {
+  const { t, tc, locale, setLocale } = useI18n();
+  const { theme, setTheme, toggleTheme } = useTheme();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const {
+    categories,
+    settings,
+    isMaintenance,
+    announcements,
+    memberToken,
+    memberUser,
+  } = useStorefrontData();
+  const { totalQty, subtotal, evaluateVoucher } = useCartStore();
+
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [cartSheetOpen, setCartSheetOpen] = useState(false);
+  const [tabletCartOpen, setTabletCartOpen] = useState(false);
+
+  const isCatalogHome = location.pathname === '/' || location.pathname === '';
+  const isCartRoute = location.pathname.startsWith('/cart');
+  const isTrackRoute = location.pathname.startsWith('/lacak-pesanan');
+  const isAccountRoute = location.pathname.startsWith('/akun');
+
+  const evaluated = evaluateVoucher(announcements, Boolean(memberToken));
+  const discountIdr = evaluated && !evaluated.errorReason ? evaluated.discountIdr : 0;
+  const finalTotal = Math.max(0, subtotal - discountIdr);
+
+  const logoSrc = `${import.meta.env.BASE_URL}img/lessfille-logo.jpg`;
+
+  const handleCategoryNav = (catKey: string) => {
+    if (!isCatalogHome) {
+      navigate('/');
+      window.setTimeout(() => {
+        onSelectCategory?.(catKey);
+      }, 60);
+    } else {
+      onSelectCategory?.(catKey);
+      const el = document.getElementById('catalog-section');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleBranchesNav = () => {
+    if (!isCatalogHome) {
+      navigate('/#branches');
+      window.setTimeout(() => {
+        document.getElementById('branches-section')?.scrollIntoView({ behavior: 'smooth' });
+      }, 100);
+    } else {
+      document.getElementById('branches-section')?.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
+
+  return (
+    <div className="ax-min-h-dvh flex flex-col" style={{ backgroundColor: 'var(--color-bg-body)' }}>
+      <a href="#main-content" className="ax-skip-link">
+        {t('common.skipToContent')}
+      </a>
+
+      {/* Global Maintenance Mode Banner */}
+      {isMaintenance ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="px-4 py-2.5 flex items-center justify-center gap-2 text-[13px] font-semibold text-center"
+          style={{
+            backgroundColor: 'var(--color-warning-muted)',
+            color: 'var(--color-warning)',
+            borderBottom: '1px solid var(--color-border-default)',
+          }}
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>{settings.maintenance_message || t('maintenance.banner')}</span>
+        </div>
+      ) : null}
+
+      {/* Mobile & Sub-1024 Header (D-03: brand >=96px at 320px + max 2 right icon controls + row 2 search) */}
+      <header
+        className="lg:hidden sticky top-0 z-40"
+        style={{
+          backgroundColor: 'var(--color-bg-surface)',
+          borderBottom: '1px solid var(--color-border-subtle)',
+          boxShadow: 'var(--shadow-low)',
+        }}
+      >
+        <div className="h-[56px] px-3 flex items-center justify-between gap-2">
+          <Link
+            to="/"
+            className="flex items-center gap-2.5 min-w-[112px] min-h-[44px] flex-1 no-underline overflow-hidden"
+          >
+            <img
+              src={logoSrc}
+              alt={settings.store_name || t('shell.brandName')}
+              width={36}
+              height={36}
+              className="w-9 h-9 rounded-full object-cover shrink-0"
+              style={{ border: '2px solid var(--color-sunflare)' }}
+            />
+            <div className="min-w-[96px] overflow-hidden">
+              <div
+                className="text-[14px] font-extrabold leading-tight truncate"
+                style={{ color: 'var(--color-text-primary)' }}
+              >
+                {settings.store_name || t('shell.brandName')}
+              </div>
+              <div
+                className="text-[11px] leading-tight truncate"
+                style={{ color: 'var(--color-text-secondary)' }}
+              >
+                {t('shell.mobileSubtitle')}
+              </div>
+            </div>
+          </Link>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <IconButton
+              aria-label={t('notif.aria')}
+              variant="outline"
+              badgeCount={announcements.length}
+              onClick={() => setNotifOpen(true)}
+            >
+              <Bell className="w-4 h-4" aria-hidden="true" />
+            </IconButton>
+            <IconButton
+              aria-label={t('nav.moreOptions')}
+              variant="outline"
+              onClick={() => setPrefsOpen(true)}
+            >
+              <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+            </IconButton>
+          </div>
+        </div>
+
+        {isCatalogHome && onSearchChange ? (
+          <div className="px-3 pb-2.5">
+            <Input
+              type="search"
+              aria-label={t('menu.searchLabel')}
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder={t('menu.searchPlaceholder')}
+              leftAdornment={<Search className="w-4 h-4" aria-hidden="true" />}
+              rightAdornment={
+                searchQuery ? (
+                  <button
+                    type="button"
+                    aria-label={t('menu.clearSearch')}
+                    onClick={() => onSearchChange('')}
+                    className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] -mr-1 cursor-pointer"
+                    style={{ color: 'var(--color-text-secondary)' }}
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                ) : undefined
+              }
+            />
+          </div>
+        ) : null}
+      </header>
+
+      {/* Astryx Frame-First AppShell: 1 col (<1024), 240/1fr (1024-1279), 240/1fr/340 (>=1280) */}
+      <div className="ax-storefront-shell flex-1">
+        {/* Left Navigation Sidebar (>= 1024px) */}
+        <aside
+          className="hidden lg:flex flex-col justify-between sticky top-0 ax-h-dvh p-4 overflow-y-auto"
+          style={{
+            backgroundColor: 'var(--color-bg-surface)',
+            borderRight: '1px solid var(--color-border-subtle)',
+          }}
+        >
+          <div className="flex flex-col gap-5">
+            <Link to="/" className="flex items-center gap-3 no-underline">
+              <img
+                src={logoSrc}
+                alt={settings.store_name || t('shell.brandName')}
+                width={42}
+                height={42}
+                className="w-[42px] h-[42px] rounded-full object-cover shrink-0"
+                style={{ border: '2px solid var(--color-sunflare)' }}
+              />
+              <div className="min-w-0">
+                <div
+                  className="text-[15px] font-extrabold leading-snug truncate"
+                  style={{ color: 'var(--color-text-primary)' }}
+                >
+                  {settings.store_name || t('shell.brandName')}
+                </div>
+                <div
+                  className="text-[12px] truncate"
+                  style={{ color: 'var(--color-text-secondary)' }}
+                >
+                  {t('shell.subtitle')}
+                </div>
+              </div>
+            </Link>
+
+            <nav aria-label={t('shell.menuCategories')} className="flex flex-col gap-1">
+              <div
+                className="text-[11px] font-bold uppercase tracking-wider px-2.5 mb-1"
+                style={{ color: 'var(--color-text-secondary)' }}
+              >
+                {t('shell.menuCategories')}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleCategoryNav('all')}
+                className="flex items-center justify-between gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold text-left cursor-pointer transition-colors duration-[var(--duration-fast)]"
+                style={
+                  isCatalogHome && activeCategoryKey === 'all'
+                    ? {
+                        backgroundColor: 'var(--color-accent)',
+                        color: 'var(--color-on-accent)',
+                      }
+                    : {
+                        backgroundColor: 'transparent',
+                        color: 'var(--color-text-primary)',
+                      }
+                }
+              >
+                <span className="truncate">{t('menu.allCategories')}</span>
+              </button>
+
+              {categories.map((cat) => {
+                const active = isCatalogHome && activeCategoryKey === cat.key;
+                return (
+                  <button
+                    key={cat.key}
+                    type="button"
+                    onClick={() => handleCategoryNav(cat.key)}
+                    className="flex items-center justify-between gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold text-left cursor-pointer transition-colors duration-[var(--duration-fast)]"
+                    style={
+                      active
+                        ? {
+                            backgroundColor: 'var(--color-accent)',
+                            color: 'var(--color-on-accent)',
+                          }
+                        : {
+                            backgroundColor: 'transparent',
+                            color: 'var(--color-text-secondary)',
+                          }
+                    }
+                  >
+                    <span className="truncate">{tc(cat.title)}</span>
+                    <span className="ax-tabular text-[11px] opacity-80">{cat.items.length}</span>
+                  </button>
+                );
+              })}
+
+              <div className="my-2 border-t border-[var(--color-border-subtle)]" />
+
+              <Link
+                to="/lacak-pesanan"
+                className="flex items-center gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold no-underline"
+                style={
+                  isTrackRoute
+                    ? {
+                        backgroundColor: 'var(--color-accent-muted)',
+                        color: 'var(--color-text-accent)',
+                      }
+                    : { color: 'var(--color-text-secondary)' }
+                }
+              >
+                <PackageSearch className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{t('nav.trackFull')}</span>
+              </Link>
+
+              <Link
+                to={memberToken ? '/akun' : '/akun/masuk'}
+                className="flex items-center gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold no-underline"
+                style={
+                  isAccountRoute
+                    ? {
+                        backgroundColor: 'var(--color-accent-muted)',
+                        color: 'var(--color-text-accent)',
+                      }
+                    : { color: 'var(--color-text-secondary)' }
+                }
+              >
+                <User className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {memberUser ? `@${memberUser.username || memberUser.name}` : t('nav.account')}
+                </span>
+              </Link>
+            </nav>
+          </div>
+
+          {/* Outlet Status Card */}
+          <div
+            className="p-3.5 rounded-[var(--radius-container)] flex flex-col gap-2"
+            style={{
+              backgroundColor: 'var(--color-bg-muted)',
+              border: '1px solid var(--color-border-subtle)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="text-[11px] font-bold uppercase tracking-wider"
+                style={{ color: 'var(--color-text-secondary)' }}
+              >
+                {t('shell.outletInfo')}
+              </span>
+              <Badge tone={isMaintenance ? 'warning' : 'success'}>
+                {isMaintenance ? t('maintenance.title') : t('shell.openNow')}
+              </Badge>
+            </div>
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold">
+              <MapPin className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-text-accent)' }} aria-hidden="true" />
+              <span className="truncate">{t('shell.region')}</span>
+            </div>
+            <div
+              className="flex items-center gap-1.5 text-[12px]"
+              style={{ color: 'var(--color-text-secondary)' }}
+            >
+              <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{settings.open_hours}</span>
+            </div>
+            <div
+              className="text-[11px] pt-1 border-t border-[var(--color-border-default)]"
+              style={{ color: 'var(--color-text-secondary)' }}
+            >
+              {t('shell.refillInfo')}
+            </div>
+          </div>
+        </aside>
+
+        {/* Center Main Canvas */}
+        <div className="flex flex-col min-w-0">
+          {/* Desktop Top Bar (>= 1024px) */}
+          <div
+            className="hidden lg:flex items-center justify-between gap-3 sticky top-0 z-30 h-[64px] px-6"
+            style={{
+              backgroundColor: 'var(--color-bg-surface)',
+              borderBottom: '1px solid var(--color-border-subtle)',
+            }}
+          >
+            <div className="flex-1 max-w-md min-w-0">
+              {isCatalogHome && onSearchChange ? (
+                <Input
+                  type="search"
+                  aria-label={t('menu.searchLabel')}
+                  value={searchQuery}
+                  onChange={(e) => onSearchChange(e.target.value)}
+                  placeholder={t('menu.searchPlaceholder')}
+                  leftAdornment={<Search className="w-4 h-4" aria-hidden="true" />}
+                  rightAdornment={
+                    searchQuery ? (
+                      <button
+                        type="button"
+                        aria-label={t('menu.clearSearch')}
+                        onClick={() => onSearchChange('')}
+                        className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] cursor-pointer"
+                        style={{ color: 'var(--color-text-secondary)' }}
+                      >
+                        <X className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <Link
+                  to="/"
+                  className="inline-flex items-center gap-2 text-[14px] font-semibold no-underline"
+                  style={{ color: 'var(--color-text-primary)' }}
+                >
+                  <UtensilsCrossed className="w-4 h-4" aria-hidden="true" />
+                  <span>{t('cart.browseMenu')}</span>
+                </Link>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {/* 1024-1279px Cart Drawer Trigger (hidden >= 1280px where persistent right inspector lives) */}
+              <div className="xl:hidden">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  leftIcon={<ShoppingBag className="w-4 h-4" aria-hidden="true" />}
+                  onClick={() => setTabletCartOpen(true)}
+                >
+                  <span className="ax-tabular">
+                    {t('nav.cart')} ({totalQty})
+                  </span>
+                </Button>
+              </div>
+
+              <IconButton
+                aria-label={t('notif.aria')}
+                variant="outline"
+                badgeCount={announcements.length}
+                onClick={() => setNotifOpen(true)}
+              >
+                <Bell className="w-4 h-4" aria-hidden="true" />
+              </IconButton>
+
+              <SegmentedControl<Locale>
+                ariaLabel={t('lang.label')}
+                size="sm"
+                value={locale}
+                onChange={setLocale}
+                options={[
+                  { value: 'id', label: t('lang.shortId') },
+                  { value: 'en', label: t('lang.shortEn') },
+                ]}
+              />
+
+              <IconButton
+                aria-label={t('theme.toggleAria')}
+                variant="outline"
+                onClick={toggleTheme}
+              >
+                {theme === 'Dark' ? (
+                  <Sun className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Moon className="w-4 h-4" aria-hidden="true" />
+                )}
+              </IconButton>
+            </div>
+          </div>
+
+          <main
+            id="main-content"
+            className="flex-1 min-w-0 px-3 sm:px-5 lg:px-6 pt-4 pb-36 lg:pb-10"
+          >
+            {children}
+          </main>
+
+          <footer
+            className="px-4 lg:px-6 py-5 pb-28 lg:pb-6 text-[12px]"
+            style={{
+              color: 'var(--color-text-secondary)',
+              borderTop: '1px solid var(--color-border-subtle)',
+            }}
+          >
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+              <span>© {new Date().getFullYear()} Chicken LessFille Solo</span>
+              <span>{t('footer.rights')}</span>
+            </div>
+          </footer>
+        </div>
+
+        {/* Persistent Right Cart Inspector (>= 1280px ONLY, D-04) */}
+        <aside
+          aria-label={t('cart.title')}
+          className="hidden xl:flex flex-col sticky top-0 ax-h-dvh p-4 overflow-y-auto"
+          style={{
+            backgroundColor: 'var(--color-bg-surface)',
+            borderLeft: '1px solid var(--color-border-subtle)',
+          }}
+        >
+          <CartPanelContent />
+        </aside>
+      </div>
+
+      {/* Mobile Floating Cart Bar (< 1024px, >= 8px above bottom nav, hidden when sheet open or on /cart, D-05) */}
+      {totalQty > 0 && !cartSheetOpen && !isCartRoute ? (
+        <div
+          className="lg:hidden fixed left-3 right-3 z-40"
+          style={{
+            bottom: 'calc(var(--bottom-nav-h) + 10px + env(safe-area-inset-bottom, 0px))',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setCartSheetOpen(true)}
+            className="w-full min-h-[52px] px-4 py-2.5 rounded-[var(--radius-container)] flex items-center justify-between gap-3 cursor-pointer"
+            style={{
+              backgroundColor: 'var(--color-accent)',
+              color: 'var(--color-on-accent)',
+              boxShadow: 'var(--shadow-high)',
+            }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                className="ax-tabular min-w-[26px] h-[26px] px-1.5 rounded-full text-[12px] font-extrabold inline-flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: 'var(--color-sunflare)',
+                  color: 'var(--color-on-sunflare)',
+                }}
+              >
+                {totalQty}
+              </span>
+              <div className="text-left min-w-0">
+                <div className="text-[12px] font-semibold truncate opacity-95">
+                  {t('floatingCart.items', { count: totalQty })}
+                </div>
+                <div className="ax-tabular text-[14px] font-extrabold truncate">
+                  {formatIdr(finalTotal)}
+                </div>
+              </div>
+            </div>
+            <span className="text-[13px] font-bold whitespace-nowrap shrink-0">
+              {t('floatingCart.viewCart')} →
+            </span>
+          </button>
+        </div>
+      ) : null}
+
+      {/* Mobile 5-Item Bottom Navigation Bar (< 1024px, height >= 56px, 1-line labels, D-05) */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40"
+        style={{
+          backgroundColor: 'var(--color-bg-surface)',
+          borderTop: '1px solid var(--color-border-default)',
+          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        }}
+      >
+        <div
+          className="grid items-stretch h-[56px]"
+          style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }}
+        >
+          <Link
+            to="/"
+            className="flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[44px] px-1 no-underline"
+            style={{
+              color: isCatalogHome ? 'var(--color-text-accent)' : 'var(--color-text-secondary)',
+            }}
+          >
+            <UtensilsCrossed className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="text-[11px] font-semibold leading-tight truncate max-w-full">
+              {t('nav.menu')}
+            </span>
+          </Link>
+
+          <button
+            type="button"
+            onClick={handleBranchesNav}
+            className="flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[44px] px-1 cursor-pointer bg-transparent border-0"
+            style={{ color: 'var(--color-text-secondary)' }}
+          >
+            <MapPin className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="text-[11px] font-semibold leading-tight truncate max-w-full">
+              {t('nav.branches')}
+            </span>
+          </button>
+
+          <Link
+            to="/lacak-pesanan"
+            className="flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[44px] px-1 no-underline"
+            style={{
+              color: isTrackRoute ? 'var(--color-text-accent)' : 'var(--color-text-secondary)',
+            }}
+          >
+            <PackageSearch className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="text-[11px] font-semibold leading-tight truncate max-w-full">
+              {t('nav.track')}
+            </span>
+          </Link>
+
+          <Link
+            to="/cart"
+            className="relative flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[44px] px-1 no-underline"
+            style={{
+              color: isCartRoute ? 'var(--color-text-accent)' : 'var(--color-text-secondary)',
+            }}
+          >
+            <div className="relative">
+              <ShoppingBag className="w-4 h-4 shrink-0" aria-hidden="true" />
+              {totalQty > 0 ? (
+                <span
+                  className="ax-tabular absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full text-[10px] font-extrabold flex items-center justify-center"
+                  style={{
+                    backgroundColor: 'var(--color-sunflare)',
+                    color: 'var(--color-on-sunflare)',
+                  }}
+                >
+                  {totalQty > 99 ? '99+' : totalQty}
+                </span>
+              ) : null}
+            </div>
+            <span className="text-[11px] font-semibold leading-tight truncate max-w-full">
+              {t('nav.cart')}
+            </span>
+          </Link>
+
+          <Link
+            to={memberToken ? '/akun' : '/akun/masuk'}
+            className="flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[44px] px-1 no-underline"
+            style={{
+              color: isAccountRoute ? 'var(--color-text-accent)' : 'var(--color-text-secondary)',
+            }}
+          >
+            <User className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="text-[11px] font-semibold leading-tight truncate max-w-full">
+              {t('nav.account')}
+            </span>
+          </Link>
+        </div>
+      </nav>
+
+      {/* Mobile Cart Bottom Sheet */}
+      <Sheet
+        open={cartSheetOpen}
+        onClose={() => setCartSheetOpen(false)}
+        side="bottom"
+        title={t('cart.title')}
+        closeLabel={t('common.close')}
+      >
+        <CartPanelContent onNavigateToCart={() => setCartSheetOpen(false)} />
+      </Sheet>
+
+      {/* Tablet (1024-1279px) Right Cart Drawer */}
+      <Sheet
+        open={tabletCartOpen}
+        onClose={() => setTabletCartOpen(false)}
+        side="right"
+        title={t('cart.title')}
+        closeLabel={t('common.close')}
+      >
+        <CartPanelContent onNavigateToCart={() => setTabletCartOpen(false)} />
+      </Sheet>
+
+      {/* Display Preferences Overflow Sheet (Mobile Language + Theme + Account Quick Status) */}
+      <Sheet
+        open={prefsOpen}
+        onClose={() => setPrefsOpen(false)}
+        side="bottom"
+        title={t('nav.moreOptions')}
+        closeLabel={t('common.close')}
+      >
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[13px] font-semibold">{t('lang.label')}</span>
+            <SegmentedControl<Locale>
+              ariaLabel={t('lang.label')}
+              fullWidth
+              value={locale}
+              onChange={(next) => setLocale(next)}
+              options={[
+                { value: 'id', label: `${t('lang.shortId')} · ${t('lang.id')}` },
+                { value: 'en', label: `${t('lang.shortEn')} · ${t('lang.en')}` },
+              ]}
+            />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[13px] font-semibold">{t('theme.toggleAria')}</span>
+            <SegmentedControl<'Light' | 'Dark'>
+              ariaLabel={t('theme.toggleAria')}
+              fullWidth
+              value={theme}
+              onChange={(next) => setTheme(next)}
+              options={[
+                { value: 'Light', label: t('theme.light') },
+                { value: 'Dark', label: t('theme.dark') },
+              ]}
+            />
+          </div>
+        </div>
+      </Sheet>
+
+      {/* Announcements & Vouchers Drawer */}
+      <NotificationsDrawer
+        open={notifOpen}
+        onClose={() => setNotifOpen(false)}
+        announcements={announcements}
+        isMemberSignedIn={Boolean(memberToken)}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,92 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  const num = Number.parseInt(full, 16);
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function relativeLuminance(hex: string): number {
+  const [r, g, b] = hexToRgb(hex).map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(fgHex: string, bgHex: string): number {
+  const l1 = relativeLuminance(fgHex);
+  const l2 = relativeLuminance(bgHex);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function extractCssVarsBlock(css: string, selectorMarker: string): Record<string, string> {
+  const start = css.indexOf(selectorMarker);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const openBrace = css.indexOf('{', start);
+  const closeBrace = css.indexOf('}', openBrace);
+  const block = css.slice(openBrace + 1, closeBrace);
+  const vars: Record<string, string> = {};
+  const re = /(--[a-z0-9-]+)\s*:\s*([^;]+);/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(block)) !== null) {
+    vars[m[1]] = m[2].trim();
+  }
+  return vars;
+}
+
+describe('Astryx unified tokens, WCAG 2.2 AA contrast & reduced motion (E-01, E-02, E-03, E-10)', () => {
+  const tokensCss = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf-8');
+  const baseCss = readFileSync(resolve(process.cwd(), 'src/styles/base.css'), 'utf-8');
+
+  it('uses unified [data-astryx-colors="Dark"] without !important color overrides, data-admin-theme, or Antropik', () => {
+    expect(tokensCss).not.toContain('!important');
+    expect(tokensCss).not.toContain('data-admin-theme');
+    expect(tokensCss).not.toMatch(/Antropik/i);
+    expect(baseCss).not.toContain('data-admin-theme');
+    expect(baseCss).not.toMatch(/Antropik/i);
+    expect(tokensCss).toContain("[data-astryx-colors='Dark']");
+    expect(baseCss).toContain('prefers-reduced-motion: reduce');
+  });
+
+  it('meets WCAG 2.2 AA contrast (>= 4.5:1 normal text, >= 3:1 semantic badges) in both Light and Dark themes', () => {
+    const light = extractCssVarsBlock(tokensCss, ':root');
+    const dark = extractCssVarsBlock(tokensCss, "[data-astryx-colors='Dark']");
+
+    // Light mode text & brand accent pairs (>= 4.5:1)
+    expect(contrastRatio(light['--color-text-primary'], light['--color-bg-body'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(light['--color-text-primary'], light['--color-bg-surface'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(light['--color-text-secondary'], light['--color-bg-body'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(light['--color-text-secondary'], light['--color-bg-surface'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(light['--color-on-accent'], light['--color-accent'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(light['--color-text-accent'], light['--color-bg-surface'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(light['--color-text-accent'], light['--color-accent-muted'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(light['--color-on-sunflare'], light['--color-sunflare'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(light['--color-error'], light['--color-error-muted'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(light['--color-warning'], light['--color-warning-muted'])).toBeGreaterThanOrEqual(4.5);
+
+    // Dark mode text & brand accent pairs (>= 4.5:1)
+    expect(contrastRatio(dark['--color-text-primary'], dark['--color-bg-body'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(dark['--color-text-primary'], dark['--color-bg-surface'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(dark['--color-text-primary'], dark['--color-bg-popover'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(dark['--color-text-secondary'], dark['--color-bg-body'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(dark['--color-text-secondary'], dark['--color-bg-surface'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(dark['--color-on-accent'], dark['--color-accent'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(dark['--color-text-accent'], dark['--color-bg-surface'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(dark['--color-text-accent'], dark['--color-accent-muted'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(dark['--color-on-sunflare'], dark['--color-sunflare'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(dark['--color-success'], dark['--color-success-muted'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(dark['--color-error'], dark['--color-error-muted'])).toBeGreaterThanOrEqual(4.5);
+  });
+});

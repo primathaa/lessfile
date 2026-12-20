@@ -1,39 +1,621 @@
 /**
- * Chicken LessFille Solo — Google Sheets API Bridge (Google Apps Script Web App)
+ * Chicken LessFille Solo — Google Sheets API Backend v2 (Google Apps Script Web App)
  *
- * Cara Deploy:
- * 1. Buka Google Spreadsheet baru atau yang sudah ada.
- * 2. Klik Extensions -> Apps Script, paste seluruh kode ini, lalu Save.
- * 3. Klik Deploy -> New deployment -> Web app:
- *    - Execute as: Me
- *    - Who has access: Anyone
- * 4. Salin Web App URL (https://script.google.com/macros/s/.../exec) dan masukkan
- *    ke Admin -> Pengaturan -> Koneksi Google Sheets API (atau assets/js/config.js).
+ * Manual Setup (jalankan di editor Apps Script, bukan lewat HTTP):
+ * 1. setupSecrets()                                       — buat TOKEN_SECRET di ScriptProperties
+ * 2. migrateSchemas()                                     — buat 8 sheet & tambah kolom aditif Transactions
+ * 3. setupInitialAdmin(email, password, name)             — buat akun owner pertama (password 8-128 karakter)
+ * 4. createAdminAccount(email, password, name, role)      — tambah akun admin baru ("owner" atau "staff")
+ * 5. resetAdminPassword(email, newPassword)               — pemulihan password admin & hanguskan sesi lama
  */
 
 const SHEET_SCHEMAS = {
   AdminAuth: ["id", "email", "name", "password_hash", "role", "updated_at"],
   Products: ["id", "code", "name", "category", "variant", "price", "stock", "status", "updated_at"],
-  Transactions: ["id", "timestamp", "user_name", "user_email", "description", "category", "type", "amount", "status", "branch"],
+  Transactions: [
+    "id",
+    "timestamp",
+    "user_name",
+    "user_email",
+    "description",
+    "category",
+    "type",
+    "amount",
+    "status",
+    "branch",
+    "user_phone",
+    "subtotal",
+    "discount_idr",
+    "voucher_code",
+    "items_json",
+    "stock_restored",
+  ],
   Schedules: ["id", "date", "shift", "start_time", "end_time", "duration_hours", "staff", "branch", "active"],
-  Users: ["id", "name", "email", "username", "password_hash", "phone", "address", "saved_addresses", "branch", "status", "last_login"],
-  Announcements: ["id", "title", "message", "category", "audience", "target_emails", "voucher_code", "discount_type", "discount_value", "min_order", "expires_at", "active", "created_at", "created_by"],
+  Users: [
+    "id",
+    "name",
+    "email",
+    "username",
+    "password_hash",
+    "phone",
+    "address",
+    "saved_addresses",
+    "branch",
+    "status",
+    "last_login",
+  ],
+  Announcements: [
+    "id",
+    "title",
+    "message",
+    "category",
+    "audience",
+    "target_emails",
+    "voucher_code",
+    "discount_type",
+    "discount_value",
+    "min_order",
+    "expires_at",
+    "active",
+    "created_at",
+    "created_by",
+  ],
   Settings: ["key", "value"],
   AuditLog: ["id", "timestamp", "admin", "action", "target", "status", "details"],
 };
+
+const SCHEMA_VERSION = "2";
+const UPGRADE_PRICE_IDR = 4000;
+const PASSWORD_HASH_ITERATIONS = 2000;
+const MIN_PASSWORD_LENGTH = 8;
+const MAX_PASSWORD_LENGTH = 128;
+const MAX_PAYLOAD_LENGTH = 512000; // 512 KB
+const ADMIN_SESSION_TTL_SEC = 7200; // 2 jam
+const MEMBER_SESSION_TTL_SEC = 21600; // 6 jam (batas CacheService)
+const LOGIN_RL_WINDOW_SEC = 900; // 15 menit
+const LOGIN_RL_MAX_FAILS = 5;
+const LOGIN_GLOBAL_RL_WINDOW_SEC = 60; // 1 menit (anti credential stuffing lintas akun)
+const LOGIN_GLOBAL_ADMIN_MAX_FAILS = 15;
+const LOGIN_GLOBAL_MEMBER_MAX_FAILS = 30;
+const LOOKUP_RL_WINDOW_SEC = 900; // 15 menit
+const LOOKUP_RL_MAX_ATTEMPTS = 10;
+const IDEMPOTENCY_TTL_SEC = 600; // 10 menit
+const LOCK_TIMEOUT_MS = 15000;
+const MAX_AUDIT_ROWS = 500;
+const MAX_IMPORT_ROWS = 500;
+const MAX_ORDER_ITEMS = 50;
+const MAX_ITEM_QTY = 100;
+const MAX_SAVED_ADDRESSES = 10;
+const MAX_TARGET_EMAILS = 500;
+
+const PUBLIC_SETTING_KEYS = [
+  "store_name",
+  "maintenance_mode",
+  "maintenance_message",
+  "whatsapp_admin",
+  "open_hours",
+];
+
+const DEFAULT_SETTINGS = {
+  store_name: "Chicken LessFille Solo",
+  maintenance_mode: "false",
+  maintenance_message: "Situs sedang dalam pemeliharaan. Terima kasih atas pengertiannya.",
+  whatsapp_admin: "6285641037428",
+  open_hours: "10:00–22:00",
+  notif_new_tx: "true",
+  notif_low_stock: "true",
+  low_stock_threshold: "10",
+  notif_shift: "true",
+};
+
+const ALLOWED_ANN_CATEGORIES = ["info", "update", "promo", "voucher", "maintenance", "milestone"];
+
+let _idSeq = 0;
+
+/* ========================== Response & Logging ========================== */
 
 function jsonResponse(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function sha256Hex(str) {
-  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, str, Utilities.Charset.UTF_8);
-  return digest
-    .map((b) => {
+function ok(payload) {
+  return jsonResponse(Object.assign({ ok: true, code: 200 }, payload || {}));
+}
+
+function fail(code, error, meta) {
+  const out = { ok: false, code: code, error: error };
+  if (meta !== undefined) out.meta = meta;
+  return jsonResponse(out);
+}
+
+function logInternalError(context, err) {
+  const errId = "ERR-" + randomHex(4).toUpperCase();
+  console.error("[" + errId + "] " + context + ": " + (err && err.message ? err.message : String(err)));
+  return errId;
+}
+
+/* ========================== Crypto & Encoding ========================== */
+
+function bytesToHex(bytes) {
+  return bytes
+    .map(function (b) {
       const v = b < 0 ? b + 256 : b;
       return (v < 16 ? "0" : "") + v.toString(16);
     })
     .join("");
+}
+
+function bytesToBase64Url(bytes) {
+  return Utilities.base64EncodeWebSafe(bytes).replace(/=+$/, "");
+}
+
+function sha256Bytes(str) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(str), Utilities.Charset.UTF_8);
+}
+
+function sha256Hex(str) {
+  return bytesToHex(sha256Bytes(str));
+}
+
+function hmacSha256Base64Url(data, secret) {
+  const sigBytes = Utilities.computeHmacSha256Signature(String(data), String(secret), Utilities.Charset.UTF_8);
+  return bytesToBase64Url(sigBytes);
+}
+
+function randomBytes(numBytes) {
+  const out = [];
+  let counter = 0;
+  while (out.length < numBytes) {
+    const seed = Utilities.getUuid() + ":" + Date.now() + ":" + Math.random() + ":" + counter++;
+    const digest = sha256Bytes(seed);
+    for (let i = 0; i < digest.length && out.length < numBytes; i++) {
+      out.push(digest[i]);
+    }
+  }
+  return out;
+}
+
+function randomHex(numBytes) {
+  return bytesToHex(randomBytes(numBytes));
+}
+
+function randomBase64Url(numBytes) {
+  return bytesToBase64Url(randomBytes(numBytes));
+}
+
+function constantTimeEqual(a, b) {
+  const sa = String(a || "");
+  const sb = String(b || "");
+  const len = Math.max(sa.length, sb.length);
+  let diff = sa.length ^ sb.length;
+  for (let i = 0; i < len; i++) {
+    const ca = i < sa.length ? sa.charCodeAt(i) : 0;
+    const cb = i < sb.length ? sb.charCodeAt(i) : 0;
+    diff |= ca ^ cb;
+  }
+  return diff === 0;
+}
+
+function derivePasswordKey(password, salt, iterations) {
+  const pwd = String(password);
+  let uBytes = Utilities.computeHmacSha256Signature(String(salt) + ":1", pwd, Utilities.Charset.UTF_8);
+  const acc = new Array(uBytes.length);
+  for (let b = 0; b < uBytes.length; b++) {
+    acc[b] = uBytes[b] & 0xff;
+  }
+  for (let i = 1; i < iterations; i++) {
+    uBytes = Utilities.computeHmacSha256Signature(bytesToHex(uBytes), pwd, Utilities.Charset.UTF_8);
+    for (let b = 0; b < acc.length; b++) {
+      acc[b] = acc[b] ^ (uBytes[b] & 0xff);
+    }
+  }
+  return bytesToHex(acc);
+}
+
+function hashPassword(password) {
+  const pwd = String(password || "");
+  if (pwd.length < MIN_PASSWORD_LENGTH || pwd.length > MAX_PASSWORD_LENGTH) {
+    throw new Error("Password harus " + MIN_PASSWORD_LENGTH + "-" + MAX_PASSWORD_LENGTH + " karakter");
+  }
+  const salt = randomHex(16);
+  const hash = derivePasswordKey(pwd, salt, PASSWORD_HASH_ITERATIONS);
+  return "pbkdf2_sha256$" + PASSWORD_HASH_ITERATIONS + "$" + salt + "$" + hash;
+}
+
+function verifyPassword(password, stored) {
+  if (password === null || password === undefined) {
+    return { valid: false, needsRehash: false };
+  }
+  const pwd = String(password);
+  if (pwd.length === 0 || pwd.length > MAX_PASSWORD_LENGTH) {
+    return { valid: false, needsRehash: false };
+  }
+  const s = String(stored || "").trim();
+  if (!s) return { valid: false, needsRehash: false };
+
+  if (s.indexOf("pbkdf2_sha256$") === 0) {
+    const parts = s.split("$");
+    if (parts.length !== 4 || !parts[1] || !parts[2] || !parts[3]) {
+      return { valid: false, needsRehash: false };
+    }
+    const iters = toStrictInt(parts[1]);
+    if (iters === null || iters < 1000 || iters > 100000) {
+      return { valid: false, needsRehash: false };
+    }
+    const computed = derivePasswordKey(pwd, parts[2], iters);
+    const valid = constantTimeEqual(computed, parts[3]);
+    return { valid: valid, needsRehash: valid && iters < PASSWORD_HASH_ITERATIONS };
+  }
+
+  if (s.indexOf("sha256$") === 0) {
+    const parts = s.split("$");
+    if (parts.length !== 3 || !parts[1] || !parts[2]) return { valid: false, needsRehash: false };
+    const computed = sha256Hex(parts[1] + ":" + pwd);
+    const valid = constantTimeEqual(computed, parts[2]);
+    return { valid: valid, needsRehash: valid };
+  }
+
+  if (/^[0-9a-f]{64}$/i.test(s)) {
+    const computed = sha256Hex(pwd);
+    const valid = constantTimeEqual(computed, s.toLowerCase());
+    return { valid: valid, needsRehash: valid };
+  }
+
+  return { valid: false, needsRehash: false };
+}
+
+/* ========================== Validation & Sanitization ========================== */
+
+function sanitizeCell(value) {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (value instanceof Date && !isNaN(value.getTime())) return value.toISOString();
+  const s = String(value);
+  if (/^[=+\-@\t\r\n]/.test(s)) {
+    return "'" + s;
+  }
+  return s;
+}
+
+function safeDecodeSegment(raw) {
+  try {
+    const decoded = decodeURIComponent(String(raw || "")).trim();
+    return decoded || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function cellToYmd(val) {
+  if (val === null || val === undefined || val === "") return "";
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, "Asia/Jakarta", "yyyy-MM-dd");
+  }
+  return String(val).trim();
+}
+
+function cellToHm(val) {
+  if (val === null || val === undefined || val === "") return "";
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, "Asia/Jakarta", "HH:mm");
+  }
+  return String(val).trim();
+}
+
+function cellToIso(val) {
+  if (val === null || val === undefined || val === "") return "";
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    return val.toISOString();
+  }
+  return String(val).trim();
+}
+
+function normalizeMenuCode(raw) {
+  const clean = String(raw === null || raw === undefined ? "" : raw).replace(/\s+/g, "");
+  if (!/^\d{1,5}$/.test(clean)) return null;
+  const num = parseInt(clean, 10);
+  if (!Number.isFinite(num) || num < 1 || num > 9999) return null;
+  return String(num).padStart(4, "0");
+}
+
+function normalizePhone(raw) {
+  let digits = String(raw === null || raw === undefined ? "" : raw).replace(/\D+/g, "");
+  if (!digits) return null;
+  if (digits.indexOf("62") === 0) {
+    digits = "0" + digits.slice(2);
+  } else if (digits.indexOf("8") === 0) {
+    digits = "0" + digits;
+  }
+  if (digits.length < 9 || digits.length > 15) return null;
+  return digits;
+}
+
+function validateEmail(raw) {
+  const email = String(raw || "").trim().toLowerCase();
+  if (!email || email.length > 120) return null;
+  if (!/^[a-z0-9][^\s@]*@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+  return email;
+}
+
+function validateUsername(raw) {
+  const uname = String(raw || "").trim().replace(/^@/, "").toLowerCase();
+  if (!uname || uname.length < 2 || uname.length > 32) return null;
+  if (!/^[a-z0-9][a-z0-9._-]{1,31}$/.test(uname)) return null;
+  return uname;
+}
+
+function validateDateYmd(raw) {
+  const s = cellToYmd(raw);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const parts = s.split("-").map(Number);
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  if (
+    d.getUTCFullYear() !== parts[0] ||
+    d.getUTCMonth() + 1 !== parts[1] ||
+    d.getUTCDate() !== parts[2]
+  ) {
+    return null;
+  }
+  return s;
+}
+
+function parseTimeHm(raw) {
+  const s = cellToHm(raw);
+  const m = /^(\d{2}):(\d{2})$/.exec(s);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+function toStrictInt(raw) {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) && Number.isInteger(raw) ? raw : null;
+  }
+  const s = String(raw === null || raw === undefined ? "" : raw).trim();
+  if (!/^-?\d+$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+function toBool(raw, fallback) {
+  if (typeof raw === "boolean") return raw;
+  const s = String(raw === null || raw === undefined ? "" : raw).trim().toLowerCase();
+  if (s === "true" || s === "1" || s === "yes" || s === "aktif") return true;
+  if (s === "false" || s === "0" || s === "no") return false;
+  return fallback;
+}
+
+function isUpgradeEligible(category) {
+  return /^chicken burger/i.test(String(category || "").trim());
+}
+
+function todayJakartaYmd() {
+  return Utilities.formatDate(new Date(), "Asia/Jakarta", "yyyy-MM-dd");
+}
+
+function uniqueId(prefix) {
+  const ts = Utilities.formatDate(new Date(), "Asia/Jakarta", "yyMMddHHmmss");
+  if (prefix === "TX") {
+    return prefix + "-" + ts + "-" + randomHex(6).toUpperCase();
+  }
+  _idSeq = (_idSeq + 1) % 1296;
+  const seq = _idSeq.toString(36).toUpperCase().padStart(2, "0");
+  return prefix + "-" + ts + "-" + randomHex(4).toUpperCase() + seq;
+}
+
+function parseSavedAddresses(raw) {
+  if (Array.isArray(raw)) return raw;
+  const s = String(raw || "").trim();
+  if (!s) return [];
+  try {
+    const parsed = JSON.parse(s);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function sanitizeSavedAddressesInput(raw) {
+  const arr = parseSavedAddresses(raw);
+  if (arr.length > MAX_SAVED_ADDRESSES) {
+    return { error: "Maksimal " + MAX_SAVED_ADDRESSES + " alamat tersimpan" };
+  }
+  const out = [];
+  for (let i = 0; i < arr.length; i++) {
+    const a = arr[i] || {};
+    const label = String(a.label || "").trim().slice(0, 40);
+    const address = String(a.address || "").trim().slice(0, 300);
+    if (!label || !address) {
+      return { error: "Setiap alamat wajib memiliki label dan alamat lengkap" };
+    }
+    out.push({
+      id: String(a.id || uniqueId("ADR")).slice(0, 40),
+      label: label,
+      recipient: String(a.recipient || "").trim().slice(0, 80),
+      phone: String(a.phone || "").trim().slice(0, 20),
+      address: address,
+      branch: String(a.branch || "").trim().slice(0, 80),
+      is_default: Boolean(a.is_default),
+    });
+  }
+  return { value: out };
+}
+
+function sanitizeUser(u) {
+  return {
+    id: String(u.id || ""),
+    name: String(u.name || ""),
+    email: String(u.email || "").toLowerCase(),
+    username: String(u.username || "").toLowerCase(),
+    phone: String(u.phone || ""),
+    address: String(u.address || ""),
+    saved_addresses: parseSavedAddresses(u.saved_addresses),
+    branch: String(u.branch || ""),
+    status: String(u.status || "Aktif"),
+    last_login: cellToIso(u.last_login),
+  };
+}
+
+function sanitizeAdmin(a) {
+  return {
+    id: String(a.id || ""),
+    email: String(a.email || "").toLowerCase(),
+    name: String(a.name || ""),
+    role: String(a.role || "staff").trim().toLowerCase(),
+    updated_at: cellToIso(a.updated_at),
+  };
+}
+
+function formatProductOut(p) {
+  return {
+    id: String(p.id || ""),
+    code: normalizeMenuCode(p.code) || String(p.code || ""),
+    name: String(p.name || ""),
+    category: String(p.category || ""),
+    variant: String(p.variant || ""),
+    price: Number(p.price) || 0,
+    stock: Number(p.stock) || 0,
+    status: String(p.status || "Aktif"),
+    upgrade_eligible: isUpgradeEligible(p.category),
+    updated_at: cellToIso(p.updated_at),
+  };
+}
+
+function formatScheduleOut(s) {
+  return {
+    id: String(s.id || ""),
+    date: cellToYmd(s.date),
+    shift: String(s.shift || ""),
+    start_time: cellToHm(s.start_time),
+    end_time: cellToHm(s.end_time),
+    duration_hours: Number(s.duration_hours) || 0,
+    staff: String(s.staff || ""),
+    branch: String(s.branch || ""),
+    active: toBool(s.active, true),
+  };
+}
+
+function formatAnnouncementAdminOut(a) {
+  return {
+    id: String(a.id || ""),
+    title: String(a.title || ""),
+    message: String(a.message || ""),
+    category: String(a.category || "info"),
+    audience: String(a.audience || "all"),
+    target_emails: String(a.target_emails || ""),
+    voucher_code: String(a.voucher_code || "").trim().toUpperCase(),
+    discount_type: String(a.discount_type || "fixed").toLowerCase() === "percent" ? "percent" : "fixed",
+    discount_value: Math.max(0, Number(a.discount_value) || 0),
+    min_order: Math.max(0, Number(a.min_order) || 0),
+    expires_at: cellToYmd(a.expires_at),
+    active: toBool(a.active, false),
+    created_at: cellToIso(a.created_at),
+    created_by: String(a.created_by || ""),
+  };
+}
+
+function sanitizeAnnouncementPublic(a) {
+  const code = String(a.voucher_code || "").trim().toUpperCase();
+  const dVal = Number(a.discount_value) || 0;
+  const hasVoucher = Boolean(code && dVal > 0);
+  return {
+    id: String(a.id || ""),
+    title: String(a.title || ""),
+    message: String(a.message || ""),
+    category: String(a.category || "info"),
+    audience: String(a.audience || "all"),
+    created_at: cellToIso(a.created_at),
+    voucher: hasVoucher
+      ? {
+          code: code,
+          discount_type: String(a.discount_type || "fixed").toLowerCase() === "percent" ? "percent" : "fixed",
+          discount_value: dVal,
+          min_order: Math.max(0, Number(a.min_order) || 0),
+          expires_at: cellToYmd(a.expires_at),
+        }
+      : null,
+  };
+}
+
+function parseTargetEmailList(raw) {
+  const parts = String(raw || "")
+    .split(",")
+    .map(function (s) {
+      return s.trim().toLowerCase();
+    })
+    .filter(function (s) {
+      return Boolean(s);
+    });
+  const seen = {};
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (!seen[parts[i]]) {
+      seen[parts[i]] = true;
+      out.push(parts[i]);
+    }
+  }
+  return out;
+}
+
+function parseItemsJson(raw) {
+  if (Array.isArray(raw)) return raw;
+  const s = String(raw || "").trim();
+  if (!s) return [];
+  try {
+    const parsed = JSON.parse(s);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function formatTransactionOut(tx) {
+  return {
+    id: String(tx.id || ""),
+    timestamp: cellToIso(tx.timestamp),
+    user_name: String(tx.user_name || ""),
+    user_email: String(tx.user_email || ""),
+    user_phone: String(tx.user_phone || ""),
+    description: String(tx.description || ""),
+    category: String(tx.category || ""),
+    type: String(tx.type || "IN"),
+    amount: Number(tx.amount) || 0,
+    subtotal: tx.subtotal !== "" && tx.subtotal !== undefined ? Number(tx.subtotal) || 0 : Number(tx.amount) || 0,
+    discount_idr: Number(tx.discount_idr) || 0,
+    voucher_code: String(tx.voucher_code || ""),
+    items: parseItemsJson(tx.items_json),
+    status: String(tx.status || "Proses"),
+    branch: String(tx.branch || ""),
+    stock_restored: toBool(tx.stock_restored, false) ? "true" : "",
+  };
+}
+
+function formatAuditOut(a) {
+  return {
+    id: String(a.id || ""),
+    timestamp: cellToIso(a.timestamp),
+    admin: String(a.admin || ""),
+    action: String(a.action || ""),
+    target: String(a.target || ""),
+    status: String(a.status || ""),
+    details: String(a.details || ""),
+  };
+}
+
+/* ========================== Spreadsheet Helpers ========================== */
+
+function ensureSheetColumns(sheet, neededCols) {
+  if (
+    typeof sheet.getMaxColumns === "function" &&
+    typeof sheet.insertColumnsAfter === "function"
+  ) {
+    const maxCols = sheet.getMaxColumns();
+    if (maxCols < neededCols) {
+      sheet.insertColumnsAfter(maxCols, neededCols - maxCols);
+    }
+  }
 }
 
 function getOrCreateSheet(ss, name) {
@@ -41,25 +623,14 @@ function getOrCreateSheet(ss, name) {
   const headers = SHEET_SCHEMAS[name];
   if (!sheet) {
     sheet = ss.insertSheet(name);
-    if (headers) sheet.appendRow(headers);
-    if (name === "AdminAuth") {
-      sheet.appendRow([
-        "ADM-001",
-        "admin@lessfille.com",
-        "Admin LessFille Solo",
-        sha256Hex("lessfille2026"),
-        "owner",
-        new Date().toISOString(),
-      ]);
+    if (headers) {
+      ensureSheetColumns(sheet, headers.length);
+      sheet.appendRow(headers);
     }
     if (name === "Settings") {
-      sheet.appendRow(["store_name", "Chicken LessFille Solo"]);
-      sheet.appendRow(["maintenance_mode", "false"]);
-      sheet.appendRow(["maintenance_message", "Situs sedang dalam pemeliharaan. Terima kasih atas pengertiannya."]);
-      sheet.appendRow(["notif_new_tx", "true"]);
-      sheet.appendRow(["notif_low_stock", "true"]);
-      sheet.appendRow(["low_stock_threshold", "10"]);
-      sheet.appendRow(["notif_shift", "true"]);
+      Object.keys(DEFAULT_SETTINGS).forEach(function (k) {
+        sheet.appendRow([k, sanitizeCell(DEFAULT_SETTINGS[k])]);
+      });
     }
   }
   return sheet;
@@ -69,505 +640,2040 @@ function readRows(ss, sheetName) {
   const sheet = getOrCreateSheet(ss, sheetName);
   const values = sheet.getDataRange().getValues();
   if (values.length <= 1) return [];
-  const headers = values[0];
-  return values.slice(1).map((row) => {
-    const obj = {};
-    headers.forEach((h, i) => {
-      obj[h] = row[i];
-    });
-    return obj;
+  const headers = values[0].map(function (h) {
+    return String(h || "").trim();
   });
+  const out = [];
+  for (let r = 1; r < values.length; r++) {
+    const row = values[r];
+    let hasData = false;
+    const obj = {};
+    for (let c = 0; c < headers.length; c++) {
+      const h = headers[c];
+      const v = row[c];
+      if (h) obj[h] = v;
+      if (v !== null && v !== undefined && String(v).trim() !== "") {
+        hasData = true;
+      }
+    }
+    if (hasData) out.push(obj);
+  }
+  return out;
 }
 
 function writeAllRows(ss, sheetName, rows) {
   const sheet = getOrCreateSheet(ss, sheetName);
   const headers = SHEET_SCHEMAS[sheetName];
+  ensureSheetColumns(sheet, headers.length);
   sheet.clearContents();
   sheet.appendRow(headers);
   if (rows.length > 0) {
-    const matrix = rows.map((r) => headers.map((h) => (r[h] !== undefined ? r[h] : "")));
-    sheet.getRange(2, 1, matrix.length, headers.length).setValues(matrix);
+    const matrix = [];
+    const formats = [];
+    for (let r = 0; r < rows.length; r++) {
+      const rowObj = rows[r];
+      const rowVals = [];
+      const rowFmts = [];
+      for (let c = 0; c < headers.length; c++) {
+        const h = headers[c];
+        const val = sanitizeCell(rowObj[h] !== undefined ? rowObj[h] : "");
+        rowVals.push(val);
+        rowFmts.push(typeof val === "string" ? "@" : "General");
+      }
+      matrix.push(rowVals);
+      formats.push(rowFmts);
+    }
+    const range = sheet.getRange(2, 1, matrix.length, headers.length);
+    if (typeof range.setNumberFormats === "function") {
+      range.setNumberFormats(formats);
+    }
+    range.setValues(matrix);
   }
 }
 
-function verifyToken(ss, token) {
-  if (!token || !String(token).startsWith("lf_")) return null;
-  try {
-    const decoded = Utilities.newBlob(Utilities.base64Decode(String(token).slice(3))).getDataAsString();
-    const email = decoded.split(":")[0];
-    const admins = readRows(ss, "AdminAuth");
-    return admins.find((a) => String(a.email).toLowerCase() === String(email).toLowerCase()) || null;
-  } catch (e) {
-    return null;
-  }
+function readSettingsMap(ss) {
+  const rows = readRows(ss, "Settings");
+  const map = Object.assign({}, DEFAULT_SETTINGS);
+  rows.forEach(function (r) {
+    const k = String(r.key || "").trim();
+    if (k && Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, k)) {
+      map[k] = String(r.value !== undefined && r.value !== null ? r.value : "");
+    }
+  });
+  return map;
 }
 
-function appendAudit(ss, adminEmail, action, target, status, details) {
+function isMaintenanceActive(settings) {
+  return toBool(settings && settings.maintenance_mode, false);
+}
+
+function appendAudit(ss, actor, action, target, status, details) {
   const rows = readRows(ss, "AuditLog");
   rows.unshift({
-    id: "AUD-" + String(Date.now()).slice(-6),
+    id: uniqueId("AUD"),
     timestamp: new Date().toISOString(),
-    admin: adminEmail || "system",
-    action: action,
-    target: target,
-    status: status,
-    details: details || "",
+    admin: String(actor || "system").slice(0, 120),
+    action: String(action || "INFO").slice(0, 40),
+    target: String(target || "-").slice(0, 120),
+    status: String(status || "SUCCESS").slice(0, 30),
+    details: String(details || "").slice(0, 300),
   });
-  writeAllRows(ss, "AuditLog", rows.slice(0, 500));
+  writeAllRows(ss, "AuditLog", rows.slice(0, MAX_AUDIT_ROWS));
 }
 
-function doGet(e) {
-  return jsonResponse({ ok: true, service: "Chicken LessFille Solo Sheets API" });
+function withLock(fn) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) {
+    return fail(503, "Server sedang sibuk, coba lagi");
+  }
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ========================== Manual Setup (Editor Only) ========================== */
+
+function setupSecrets() {
+  const props = PropertiesService.getScriptProperties();
+  let secret = props.getProperty("TOKEN_SECRET");
+  if (!secret || secret.length < 32) {
+    secret = randomHex(32);
+    props.setProperty("TOKEN_SECRET", secret);
+    return { ok: true, created: true };
+  }
+  return { ok: true, created: false };
+}
+
+function migrateSchemas() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  Object.keys(SHEET_SCHEMAS).forEach(function (name) {
+    const sheet = getOrCreateSheet(ss, name);
+    const expected = SHEET_SCHEMAS[name];
+    const range = sheet.getDataRange();
+    const values = range.getValues();
+    if (!values || values.length === 0 || (values.length === 1 && values[0].every(function (c) { return c === ""; }))) {
+      ensureSheetColumns(sheet, expected.length);
+      sheet.clearContents();
+      sheet.appendRow(expected);
+      return;
+    }
+    const existing = values[0].map(function (h) {
+      return String(h || "").trim();
+    });
+    while (existing.length > 0 && existing[existing.length - 1] === "") {
+      existing.pop();
+    }
+    const missing = expected.filter(function (col) {
+      return existing.indexOf(col) === -1;
+    });
+    if (missing.length > 0) {
+      const nextHeaders = existing.concat(missing);
+      ensureSheetColumns(sheet, nextHeaders.length);
+      sheet.getRange(1, 1, 1, nextHeaders.length).setValues([nextHeaders]);
+    }
+  });
+  PropertiesService.getScriptProperties().setProperty("SCHEMA_VERSION", SCHEMA_VERSION);
+  return { ok: true, schema_version: SCHEMA_VERSION };
+}
+
+function setupInitialAdmin(email, password, name) {
+  setupSecrets();
+  migrateSchemas();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cleanEmail = validateEmail(email);
+  if (!cleanEmail) throw new Error("Email admin tidak valid");
+  const pwdStr = String(password || "");
+  if (pwdStr.length < MIN_PASSWORD_LENGTH || pwdStr.length > MAX_PASSWORD_LENGTH) {
+    throw new Error("Password admin harus " + MIN_PASSWORD_LENGTH + "-" + MAX_PASSWORD_LENGTH + " karakter");
+  }
+  const cleanName = String(name || "Owner LessFille").trim().slice(0, 80);
+  const pwdHash = hashPassword(pwdStr);
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) throw new Error("Gagal memperoleh lock");
+  try {
+    const admins = readRows(ss, "AdminAuth");
+    if (admins.length > 0) {
+      throw new Error("AdminAuth sudah memiliki akun. Gunakan createAdminAccount atau resetAdminPassword.");
+    }
+    const nowIso = new Date().toISOString();
+    admins.push({
+      id: "ADM-001",
+      email: cleanEmail,
+      name: cleanName,
+      password_hash: pwdHash,
+      role: "owner",
+      updated_at: nowIso,
+    });
+    writeAllRows(ss, "AdminAuth", admins);
+    appendAudit(ss, cleanEmail, "CREATE", "AdminAuth:ADM-001", "SUCCESS", "Initial owner created");
+    return { ok: true, email: cleanEmail, role: "owner" };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function createAdminAccount(email, password, name, role) {
+  setupSecrets();
+  migrateSchemas();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cleanEmail = validateEmail(email);
+  if (!cleanEmail) throw new Error("Email admin tidak valid");
+  const pwdStr = String(password || "");
+  if (pwdStr.length < MIN_PASSWORD_LENGTH || pwdStr.length > MAX_PASSWORD_LENGTH) {
+    throw new Error("Password harus " + MIN_PASSWORD_LENGTH + "-" + MAX_PASSWORD_LENGTH + " karakter");
+  }
+  const cleanRole = String(role || "staff").trim().toLowerCase();
+  if (cleanRole !== "owner" && cleanRole !== "staff") {
+    throw new Error("Role harus owner atau staff");
+  }
+  const cleanName = String(name || "Staff LessFille").trim().slice(0, 80);
+  const pwdHash = hashPassword(pwdStr);
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) throw new Error("Gagal memperoleh lock");
+  try {
+    const admins = readRows(ss, "AdminAuth");
+    if (admins.some(function (a) { return String(a.email || "").toLowerCase() === cleanEmail; })) {
+      throw new Error("Email admin sudah terdaftar");
+    }
+    const id = uniqueId("ADM");
+    admins.push({
+      id: id,
+      email: cleanEmail,
+      name: cleanName,
+      password_hash: pwdHash,
+      role: cleanRole,
+      updated_at: new Date().toISOString(),
+    });
+    writeAllRows(ss, "AdminAuth", admins);
+    appendAudit(ss, cleanEmail, "CREATE", "AdminAuth:" + id, "SUCCESS", "Admin created (" + cleanRole + ")");
+    return { ok: true, id: id, email: cleanEmail, role: cleanRole };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function resetAdminPassword(email, newPassword) {
+  setupSecrets();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cleanEmail = validateEmail(email);
+  if (!cleanEmail) throw new Error("Email admin tidak valid");
+  const pwdStr = String(newPassword || "");
+  if (pwdStr.length < MIN_PASSWORD_LENGTH || pwdStr.length > MAX_PASSWORD_LENGTH) {
+    throw new Error("Password baru harus " + MIN_PASSWORD_LENGTH + "-" + MAX_PASSWORD_LENGTH + " karakter");
+  }
+  const pwdHash = hashPassword(pwdStr);
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) throw new Error("Gagal memperoleh lock");
+  try {
+    const admins = readRows(ss, "AdminAuth");
+    const idx = admins.findIndex(function (a) {
+      return String(a.email || "").toLowerCase() === cleanEmail;
+    });
+    if (idx < 0) throw new Error("Akun admin tidak ditemukan");
+    admins[idx].password_hash = pwdHash;
+    admins[idx].updated_at = new Date().toISOString();
+    writeAllRows(ss, "AdminAuth", admins);
+    bumpAdminPasswordVersion(cleanEmail);
+    appendAudit(ss, cleanEmail, "PASSWORD_CHANGE", "AdminAuth:" + admins[idx].id, "SUCCESS", "Password reset via Apps Script editor");
+    return { ok: true, email: cleanEmail };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ========================== Sessions & Rate Limiting ========================== */
+
+function getTokenSecret() {
+  const secret = PropertiesService.getScriptProperties().getProperty("TOKEN_SECRET");
+  return secret && secret.length >= 32 ? secret : null;
+}
+
+function getAdminPwdVersionKey(email) {
+  return "PWD_VER_" + sha256Hex(String(email || "").trim().toLowerCase());
+}
+
+function getAdminPasswordVersion(email) {
+  const val = PropertiesService.getScriptProperties().getProperty(getAdminPwdVersionKey(email));
+  return val || "0";
+}
+
+function bumpAdminPasswordVersion(email) {
+  const nextVer = randomHex(8);
+  PropertiesService.getScriptProperties().setProperty(getAdminPwdVersionKey(email), nextVer);
+  return nextVer;
+}
+
+function issueSession(typ, email, role) {
+  const secret = getTokenSecret();
+  if (!secret) throw new Error("TOKEN_SECRET belum dikonfigurasi");
+  const jti = randomBase64Url(16);
+  const sig = hmacSha256Base64Url(jti, secret);
+  const token = "lfs_" + jti + "." + sig;
+  const ttl = typ === "admin" ? ADMIN_SESSION_TTL_SEC : MEMBER_SESSION_TTL_SEC;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const exp = nowSec + ttl;
+  const cleanEmail = String(email || "").toLowerCase();
+  const sessData = {
+    typ: typ,
+    email: cleanEmail,
+    role: String(role || "").trim().toLowerCase(),
+    iat: nowSec,
+    exp: exp,
+  };
+  if (typ === "admin") {
+    sessData.pwd_ver = getAdminPasswordVersion(cleanEmail);
+  }
+  CacheService.getScriptCache().put("sess_" + jti, JSON.stringify(sessData), ttl);
+  return { token: token, expires_at: new Date(exp * 1000).toISOString(), jti: jti };
+}
+
+function verifySessionDetailed(ss, token, expectedTyp) {
+  const raw = String(token || "").trim();
+  if (raw.indexOf("lfs_") !== 0) return { session: null, blocked: false };
+  const rest = raw.slice(4);
+  const parts = rest.split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return { session: null, blocked: false };
+  const jti = parts[0];
+  const sig = parts[1];
+
+  const secret = getTokenSecret();
+  if (!secret) return { session: null, blocked: false };
+  const expectedSig = hmacSha256Base64Url(jti, secret);
+  if (!constantTimeEqual(sig, expectedSig)) return { session: null, blocked: false };
+
+  const cachedRaw = CacheService.getScriptCache().get("sess_" + jti);
+  if (!cachedRaw) return { session: null, blocked: false };
+  let sess;
+  try {
+    sess = JSON.parse(cachedRaw);
+  } catch (e) {
+    return { session: null, blocked: false };
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!sess || !sess.exp || sess.exp <= nowSec) return { session: null, blocked: false };
+  if (expectedTyp && sess.typ !== expectedTyp) return { session: null, blocked: false };
+
+  if (sess.typ === "admin") {
+    if (String(sess.pwd_ver || "0") !== getAdminPasswordVersion(sess.email)) {
+      return { session: null, blocked: false };
+    }
+    const admins = readRows(ss, "AdminAuth");
+    const admin = admins.find(function (a) {
+      return String(a.email || "").toLowerCase() === String(sess.email || "").toLowerCase();
+    });
+    if (!admin) return { session: null, blocked: false };
+    return {
+      blocked: false,
+      session: {
+        typ: "admin",
+        jti: jti,
+        email: String(admin.email).toLowerCase(),
+        role: String(admin.role || "staff").trim().toLowerCase(),
+        admin: admin,
+        expires_at: new Date(sess.exp * 1000).toISOString(),
+      },
+    };
+  }
+
+  if (sess.typ === "member") {
+    const users = readRows(ss, "Users");
+    const user = users.find(function (u) {
+      return String(u.email || "").toLowerCase() === String(sess.email || "").toLowerCase();
+    });
+    if (!user) return { session: null, blocked: false };
+    if (String(user.status || "") === "Blocked") return { session: null, blocked: true };
+    return {
+      blocked: false,
+      session: {
+        typ: "member",
+        jti: jti,
+        email: String(user.email).toLowerCase(),
+        user: user,
+        expires_at: new Date(sess.exp * 1000).toISOString(),
+      },
+    };
+  }
+
+  return { session: null, blocked: false };
+}
+
+function verifySession(ss, token, expectedTyp) {
+  return verifySessionDetailed(ss, token, expectedTyp).session;
+}
+
+function revokeSession(jti) {
+  if (jti) CacheService.getScriptCache().remove("sess_" + jti);
+}
+
+function checkLoginRateLimit(identifier) {
+  const key = "rl_login_" + sha256Hex(String(identifier || "").trim().toLowerCase());
+  const raw = CacheService.getScriptCache().get(key);
+  const count = raw ? Number(raw) || 0 : 0;
+  return { key: key, count: count, blocked: count >= LOGIN_RL_MAX_FAILS };
+}
+
+function recordLoginFailure(rlKey, prevCount) {
+  CacheService.getScriptCache().put(rlKey, String((prevCount || 0) + 1), LOGIN_RL_WINDOW_SEC);
+}
+
+function clearLoginRateLimit(rlKey) {
+  CacheService.getScriptCache().remove(rlKey);
+}
+
+function checkGlobalLoginRateLimit(scope) {
+  const key = "rl_login_global_" + scope;
+  const maxFails = scope === "admin" ? LOGIN_GLOBAL_ADMIN_MAX_FAILS : LOGIN_GLOBAL_MEMBER_MAX_FAILS;
+  const raw = CacheService.getScriptCache().get(key);
+  const count = raw ? Number(raw) || 0 : 0;
+  return { key: key, count: count, blocked: count >= maxFails };
+}
+
+function recordGlobalLoginFailure(rlKey, prevCount) {
+  CacheService.getScriptCache().put(rlKey, String((prevCount || 0) + 1), LOGIN_GLOBAL_RL_WINDOW_SEC);
+}
+
+function checkAndIncrementLookupRateLimit(normalizedContact, txId) {
+  const cache = CacheService.getScriptCache();
+  const contactKey = "rl_lookup_c_" + sha256Hex(String(normalizedContact || "").trim().toLowerCase());
+  const idKey = "rl_lookup_i_" + sha256Hex(String(txId || "").trim().toUpperCase());
+  const cCount = Number(cache.get(contactKey) || "0") || 0;
+  const iCount = Number(cache.get(idKey) || "0") || 0;
+  if (cCount >= LOOKUP_RL_MAX_ATTEMPTS || iCount >= LOOKUP_RL_MAX_ATTEMPTS) return false;
+  cache.put(contactKey, String(cCount + 1), LOOKUP_RL_WINDOW_SEC);
+  cache.put(idKey, String(iCount + 1), LOOKUP_RL_WINDOW_SEC);
+  return true;
+}
+
+/* ========================== Domain Helpers ========================== */
+
+function isAnnouncementEligibleFor(ann, memberEmail, todayYmd) {
+  if (!toBool(ann.active, false)) return false;
+  const exp = cellToYmd(ann.expires_at);
+  if (exp && exp < todayYmd) return false;
+  const aud = String(ann.audience || "all").trim().toLowerCase();
+  if (aud !== "specific") return true;
+  if (!memberEmail) return false;
+  const targets = parseTargetEmailList(ann.target_emails);
+  return targets.indexOf(memberEmail.toLowerCase()) >= 0;
+}
+
+function computeVoucherDiscount(ann, subtotal) {
+  const dVal = Math.max(0, Number(ann.discount_value) || 0);
+  if (dVal <= 0) return 0;
+  const dType = String(ann.discount_type || "fixed").trim().toLowerCase();
+  if (dType === "percent") {
+    const pct = Math.min(100, Math.max(0, dVal));
+    return Math.min(subtotal, Math.floor((subtotal * pct) / 100));
+  }
+  return Math.min(subtotal, dVal);
+}
+
+function checkVoucherConflict(rows, candidate, excludeId) {
+  const code = String(candidate.voucher_code || "").trim().toUpperCase();
+  if (!code || !toBool(candidate.active, false)) return false;
+  const candAud = String(candidate.audience || "all").toLowerCase();
+  const candTargets = parseTargetEmailList(candidate.target_emails);
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (excludeId && String(r.id) === String(excludeId)) continue;
+    if (!toBool(r.active, false)) continue;
+    if (String(r.voucher_code || "").trim().toUpperCase() !== code) continue;
+    const rowAud = String(r.audience || "all").toLowerCase();
+    if (candAud === "all" || rowAud === "all") return true;
+    const rowTargets = parseTargetEmailList(r.target_emails);
+    for (let j = 0; j < candTargets.length; j++) {
+      if (rowTargets.indexOf(candTargets[j]) >= 0) return true;
+    }
+  }
+  return false;
+}
+
+function validateProductFields(body, isCreate) {
+  const out = {};
+  if (isCreate || body.code !== undefined) {
+    const code = normalizeMenuCode(body.code);
+    if (!code) return { error: "Kode barang harus angka 1-9999 (maks 5 digit)" };
+    out.code = code;
+  }
+  if (isCreate || body.name !== undefined) {
+    const name = String(body.name || "").trim();
+    if (!name || name.length > 120) return { error: "Nama barang wajib diisi (maks 120 karakter)" };
+    out.name = name;
+  }
+  if (isCreate || body.category !== undefined) {
+    const category = String(body.category || "").trim();
+    if (!category || category.length > 80) return { error: "Kategori wajib diisi (maks 80 karakter)" };
+    out.category = category;
+  }
+  if (body.variant !== undefined) {
+    out.variant = String(body.variant || "").trim().slice(0, 60);
+  } else if (isCreate) {
+    out.variant = "";
+  }
+  if (isCreate || body.price !== undefined) {
+    const price = toStrictInt(body.price);
+    if (price === null || price < 0) return { error: "Harga harus bilangan bulat >= 0" };
+    out.price = price;
+  }
+  if (isCreate || body.stock !== undefined) {
+    const stock = toStrictInt(body.stock);
+    if (stock === null || stock < 0) return { error: "Stok harus bilangan bulat >= 0" };
+    out.stock = stock;
+  }
+  if (isCreate || body.status !== undefined) {
+    const status = String(body.status || "Aktif").trim();
+    if (status !== "Aktif" && status !== "Nonaktif") return { error: "Status barang harus Aktif atau Nonaktif" };
+    out.status = status;
+  }
+  return { value: out };
+}
+
+function validateScheduleFields(body, existing) {
+  const date = validateDateYmd(body.date !== undefined ? body.date : existing && existing.date);
+  if (!date) return { error: "Format tanggal harus YYYY-MM-DD" };
+  const startStr = cellToHm(body.start_time !== undefined ? body.start_time : (existing && existing.start_time) || "");
+  const endStr = cellToHm(body.end_time !== undefined ? body.end_time : (existing && existing.end_time) || "");
+  const startMin = parseTimeHm(startStr);
+  const endMin = parseTimeHm(endStr);
+  if (startMin === null || endMin === null || endMin <= startMin) {
+    return { error: "Jam selesai harus lebih besar dari jam mulai (format HH:mm)" };
+  }
+  const shift = String(body.shift !== undefined ? body.shift : (existing && existing.shift) || "").trim();
+  if (!shift || shift.length > 40) return { error: "Nama shift wajib diisi (maks 40 karakter)" };
+  const staff = String(body.staff !== undefined ? body.staff : (existing && existing.staff) || "").trim();
+  if (!staff || staff.length > 80) return { error: "Nama staf wajib diisi (maks 80 karakter)" };
+  const branch = String(body.branch !== undefined ? body.branch : (existing && existing.branch) || "").trim().slice(0, 80);
+  const active = body.active !== undefined ? toBool(body.active, true) : (existing ? toBool(existing.active, true) : true);
+  const durationHours = Math.round(((endMin - startMin) / 60) * 10) / 10;
+  return {
+    value: {
+      date: date,
+      shift: shift,
+      start_time: startStr,
+      end_time: endStr,
+      duration_hours: durationHours,
+      staff: staff,
+      branch: branch,
+      active: active,
+    },
+  };
+}
+
+function validateAnnouncementFields(body, existing) {
+  const title = String(body.title !== undefined ? body.title : (existing && existing.title) || "").trim();
+  if (!title || title.length > 120) return { error: "Judul pengumuman wajib diisi (maks 120 karakter)" };
+  const message = String(body.message !== undefined ? body.message : (existing && existing.message) || "").trim();
+  if (!message || message.length > 1000) return { error: "Isi pengumuman wajib diisi (maks 1000 karakter)" };
+  const category = String(body.category !== undefined ? body.category : (existing && existing.category) || "info")
+    .trim()
+    .toLowerCase();
+  if (ALLOWED_ANN_CATEGORIES.indexOf(category) < 0) {
+    return { error: "Kategori pengumuman tidak valid" };
+  }
+  const audience = String(body.audience !== undefined ? body.audience : (existing && existing.audience) || "all")
+    .trim()
+    .toLowerCase();
+  if (audience !== "all" && audience !== "specific") {
+    return { error: "Audience harus all atau specific" };
+  }
+
+  let targetEmailsStr = "";
+  if (audience === "specific") {
+    const rawTargets = body.target_emails !== undefined ? body.target_emails : (existing && existing.target_emails) || "";
+    const parsed = parseTargetEmailList(rawTargets);
+    if (parsed.length === 0) return { error: "Target email wajib diisi untuk audience specific" };
+    if (parsed.length > MAX_TARGET_EMAILS) return { error: "Maksimal " + MAX_TARGET_EMAILS + " target email" };
+    for (let i = 0; i < parsed.length; i++) {
+      if (!validateEmail(parsed[i])) return { error: "Format target email tidak valid: " + parsed[i] };
+    }
+    targetEmailsStr = parsed.join(", ");
+  }
+
+  const voucherCode = String(
+    body.voucher_code !== undefined ? body.voucher_code : (existing && existing.voucher_code) || ""
+  )
+    .trim()
+    .toUpperCase();
+  let discountType = "fixed";
+  let discountValue = 0;
+  let minOrder = 0;
+  let expiresAt = "";
+
+  if (voucherCode) {
+    if (!/^[A-Z0-9]{3,24}$/.test(voucherCode)) {
+      return { error: "Kode voucher harus 3-24 karakter alfanumerik" };
+    }
+    discountType = String(
+      body.discount_type !== undefined ? body.discount_type : (existing && existing.discount_type) || "fixed"
+    )
+      .trim()
+      .toLowerCase();
+    if (discountType !== "fixed" && discountType !== "percent") {
+      return { error: "Tipe diskon harus fixed atau percent" };
+    }
+    const dv = toStrictInt(
+      body.discount_value !== undefined ? body.discount_value : (existing && existing.discount_value) || 0
+    );
+    if (dv === null || dv <= 0) return { error: "Nilai diskon harus bilangan bulat > 0" };
+    if (discountType === "percent" && dv > 100) return { error: "Diskon persen maksimal 100%" };
+    discountValue = dv;
+
+    const mo = toStrictInt(
+      body.min_order !== undefined ? body.min_order : (existing && existing.min_order) || 0
+    );
+    if (mo === null || mo < 0) return { error: "Minimal belanja harus bilangan bulat >= 0" };
+    minOrder = mo;
+  }
+
+  const rawExp = cellToYmd(
+    body.expires_at !== undefined ? body.expires_at : (existing && existing.expires_at) || ""
+  );
+  if (rawExp) {
+    const validExp = validateDateYmd(rawExp);
+    if (!validExp) return { error: "Format tanggal kedaluwarsa harus YYYY-MM-DD" };
+    expiresAt = validExp;
+  }
+
+  const active =
+    body.active !== undefined ? toBool(body.active, true) : existing ? toBool(existing.active, true) : true;
+
+  return {
+    value: {
+      title: title,
+      message: message,
+      category: category,
+      audience: audience,
+      target_emails: targetEmailsStr,
+      voucher_code: voucherCode,
+      discount_type: discountType,
+      discount_value: discountValue,
+      min_order: minOrder,
+      expires_at: expiresAt,
+      active: active,
+    },
+  };
+}
+
+function validateSettingUpdate(key, rawVal) {
+  if (!Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, key)) {
+    return { error: "Key pengaturan tidak diizinkan: " + key };
+  }
+  const val = String(rawVal === null || rawVal === undefined ? "" : rawVal).trim();
+  if (key === "store_name") {
+    if (!val || val.length > 80) return { error: "Nama toko 1-80 karakter" };
+    return { value: val };
+  }
+  if (key === "maintenance_message") {
+    if (!val || val.length > 300) return { error: "Pesan pemeliharaan 1-300 karakter" };
+    return { value: val };
+  }
+  if (key === "open_hours") {
+    if (!val || val.length > 100) return { error: "Jam buka 1-100 karakter" };
+    return { value: val };
+  }
+  if (key === "whatsapp_admin") {
+    let digits = val.replace(/\D+/g, "");
+    if (digits.indexOf("0") === 0) {
+      digits = "62" + digits.slice(1);
+    } else if (digits.indexOf("8") === 0) {
+      digits = "62" + digits;
+    }
+    if (digits.length < 10 || digits.length > 15) return { error: "Nomor WhatsApp admin 10-15 digit (format 62...)" };
+    return { value: digits };
+  }
+  if (key === "low_stock_threshold") {
+    const n = toStrictInt(val);
+    if (n === null || n < 0 || n > 1000) return { error: "Batas stok rendah harus 0-1000" };
+    return { value: String(n) };
+  }
+  if (key === "maintenance_mode" || key === "notif_new_tx" || key === "notif_low_stock" || key === "notif_shift") {
+    const low = val.toLowerCase();
+    if (low !== "true" && low !== "false") return { error: "Nilai " + key + " harus true atau false" };
+    return { value: low };
+  }
+  return { error: "Key pengaturan tidak valid" };
+}
+
+/* ========================== HTTP Entrypoints ========================== */
+
+function doGet() {
+  return ok({ service: "Chicken LessFille Solo Sheets API" });
 }
 
 function doPost(e) {
   try {
-    const payload = JSON.parse(e.postData.contents || "{}");
-    const endpoint = payload.endpoint || "";
-    const method = (payload.method || "GET").toUpperCase();
-    const token = payload.token || "";
-    const body = payload.body || {};
+    const rawContents = (e && e.postData && e.postData.contents) || "{}";
+    if (String(rawContents).length > MAX_PAYLOAD_LENGTH) {
+      return fail(400, "Ukuran payload melebihi batas maksimal");
+    }
+
+    let payload;
+    try {
+      payload = JSON.parse(rawContents);
+    } catch (parseErr) {
+      return fail(400, "Payload JSON tidak valid");
+    }
+    if (!payload || typeof payload !== "object") {
+      return fail(400, "Payload tidak valid");
+    }
+
+    const endpoint = String(payload.endpoint || "").trim();
+    const method = String(payload.method || "GET").trim().toUpperCase();
+    const token = String(payload.token || "").trim();
+    const body = payload.body && typeof payload.body === "object" ? payload.body : {};
     const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-    // Public endpoints
+    /* -------------------- Auth Endpoints -------------------- */
+
     if (endpoint === "/auth/login" && method === "POST") {
       const email = String(body.email || "").trim().toLowerCase();
-      const pwdHash = sha256Hex(String(body.password || ""));
-      const admins = readRows(ss, "AdminAuth");
-      const admin = admins.find(
-        (a) => String(a.email).toLowerCase() === email && String(a.password_hash) === pwdHash
-      );
-      if (!admin) return jsonResponse({ error: "Email atau password salah", code: 401 });
-      const rawToken = Utilities.base64Encode(admin.email + ":" + Date.now()).replace(/=/g, "");
-      appendAudit(ss, admin.email, "LOGIN", "AdminAuth", "SUCCESS", "Login " + admin.email);
-      return jsonResponse({
-        token: "lf_" + rawToken,
-        admin: { id: admin.id, email: admin.email, name: admin.name, role: admin.role },
-      });
-    }
-
-    if (endpoint === "/products" && method === "GET") {
-      return jsonResponse({ items: readRows(ss, "Products") });
-    }
-    if (endpoint === "/settings" && method === "GET") {
-      const rows = readRows(ss, "Settings");
-      const settings = {};
-      rows.forEach((r) => {
-        settings[r.key] = String(r.value);
-      });
-      return jsonResponse({ settings: settings });
-    }
-    if (endpoint === "/transactions" && method === "GET") {
-      return jsonResponse({ items: readRows(ss, "Transactions") });
-    }
-    if (endpoint === "/transactions" && method === "POST") {
-      const rows = readRows(ss, "Transactions");
-      const tx = {
-        id: "TX-" + String(Date.now()).slice(-6),
-        timestamp: body.timestamp || new Date().toISOString(),
-        user_name: body.user_name || "Pelanggan",
-        user_email: String(body.user_email || "").toLowerCase(),
-        description: body.description || "",
-        category: body.category || "Penjualan Menu",
-        type: body.type === "OUT" ? "OUT" : "IN",
-        amount: Number(body.amount) || 0,
-        status: body.status || "Proses",
-        branch: body.branch || "",
-      };
-      if (Array.isArray(body.items)) {
-        const products = readRows(ss, "Products");
-        body.items.forEach((it) => {
-          const prod = products.find((p) => String(p.code) === String(it.menuCode));
-          if (prod) {
-            prod.stock = Math.max(0, Number(prod.stock || 0) - Number(it.qty || 1));
-            prod.updated_at = new Date().toISOString();
-          }
-        });
-        writeAllRows(ss, "Products", products);
-      }
-      rows.unshift(tx);
-      writeAllRows(ss, "Transactions", rows);
-      appendAudit(ss, body.user_email || "customer", "CREATE", "Transactions:" + tx.id, "SUCCESS", tx.type + " Rp " + tx.amount);
-      return jsonResponse({ item: tx });
-    }
-    if (endpoint === "/users" && method === "POST") {
-      const users = readRows(ss, "Users");
-      const email = String(body.email || "").trim().toLowerCase();
-      const idx = users.findIndex((u) => email && String(u.email).toLowerCase() === email);
-      if (idx >= 0) {
-        if (users[idx].status === "Blocked") return jsonResponse({ error: "Akun user diblokir", code: 403 });
-        users[idx].name = body.name || users[idx].name;
-        users[idx].phone = body.phone !== undefined ? body.phone : users[idx].phone;
-        users[idx].address = body.address !== undefined ? body.address : users[idx].address;
-        users[idx].branch = body.branch !== undefined ? body.branch : users[idx].branch;
-        users[idx].last_login = new Date().toISOString();
-        writeAllRows(ss, "Users", users);
-        return jsonResponse({ item: users[idx] });
-      }
-      const user = {
-        id: "USR-" + String(Date.now()).slice(-5),
-        name: body.name || "Pelanggan",
-        email: email || "guest-" + Date.now() + "@lessfille.local",
-        phone: body.phone || "",
-        address: body.address || "",
-        branch: body.branch || "",
-        status: "Aktif",
-        last_login: new Date().toISOString(),
-      };
-      users.unshift(user);
-      writeAllRows(ss, "Users", users);
-      return jsonResponse({ item: user });
-    }
-
-    if (endpoint === "/announcements" && method === "GET") {
-      return jsonResponse({ items: readRows(ss, "Announcements") });
-    }
-    if (endpoint === "/auth/user/register" && method === "POST") {
-      const users = readRows(ss, "Users");
-      const name = String(body.name || "").trim();
-      const username = String(body.username || "").trim().replace(/^@/, "").toLowerCase();
-      const email = String(body.email || "").trim().toLowerCase();
       const password = String(body.password || "");
-      if (!name || !username || !email || email.indexOf("@") < 0) {
-        return jsonResponse({ error: "Nama, username, dan email valid wajib diisi", code: 400 });
+      if (!email || !password || password.length > MAX_PASSWORD_LENGTH) {
+        return fail(401, "Email atau password salah");
       }
-      if (password.length < 6) return jsonResponse({ error: "Password minimal 6 karakter", code: 400 });
-      if (users.some((u) => String(u.username || "").toLowerCase() === username)) {
-        return jsonResponse({ error: "Username sudah digunakan", code: 409 });
+
+      const globalRl = checkGlobalLoginRateLimit("admin");
+      if (globalRl.blocked) return fail(429, "Terlalu banyak percobaan. Coba lagi nanti.");
+      const rl = checkLoginRateLimit("admin:" + email);
+      if (rl.blocked) return fail(429, "Terlalu banyak percobaan. Coba lagi nanti.");
+
+      const admins = readRows(ss, "AdminAuth");
+      const idx = admins.findIndex(function (a) {
+        return String(a.email || "").toLowerCase() === email;
+      });
+      if (idx < 0) {
+        recordLoginFailure(rl.key, rl.count);
+        recordGlobalLoginFailure(globalRl.key, globalRl.count);
+        return fail(401, "Email atau password salah");
       }
-      const nowIso = new Date().toISOString();
-      const pwdHash = sha256Hex(password);
-      const savedAddrs = body.address
-        ? [{ id: "ADR-" + String(Date.now()).slice(-5), label: "Utama", recipient: name, phone: body.phone || "", address: body.address, branch: body.branch || "", is_default: true }]
-        : [];
-      let idx = users.findIndex((u) => String(u.email || "").toLowerCase() === email);
-      let user;
-      if (idx >= 0) {
-        if (users[idx].password_hash) return jsonResponse({ error: "Email sudah terdaftar", code: 409 });
-        if (users[idx].status === "Blocked") return jsonResponse({ error: "Akun user diblokir", code: 403 });
-        users[idx].name = name;
-        users[idx].username = username;
-        users[idx].password_hash = pwdHash;
-        users[idx].phone = body.phone || users[idx].phone || "";
-        users[idx].address = body.address || users[idx].address || "";
-        users[idx].branch = body.branch || users[idx].branch || "";
-        users[idx].saved_addresses = JSON.stringify(savedAddrs);
-        users[idx].last_login = nowIso;
-        user = Object.assign({}, users[idx]);
-      } else {
-        user = {
-          id: "USR-" + String(Date.now()).slice(-5),
+      const check = verifyPassword(password, admins[idx].password_hash);
+      if (!check.valid) {
+        recordLoginFailure(rl.key, rl.count);
+        recordGlobalLoginFailure(globalRl.key, globalRl.count);
+        return fail(401, "Email atau password salah");
+      }
+
+      clearLoginRateLimit(rl.key);
+      if (!getTokenSecret()) return fail(401, "Sesi berakhir atau tidak terautentikasi");
+
+      const rehashedPwd = check.needsRehash ? hashPassword(password) : null;
+
+      return withLock(function () {
+        const freshAdmins = readRows(ss, "AdminAuth");
+        const fIdx = freshAdmins.findIndex(function (a) {
+          return String(a.email || "").toLowerCase() === email;
+        });
+        if (fIdx < 0) return fail(401, "Email atau password salah");
+        if (rehashedPwd) {
+          freshAdmins[fIdx].password_hash = rehashedPwd;
+          freshAdmins[fIdx].updated_at = new Date().toISOString();
+          writeAllRows(ss, "AdminAuth", freshAdmins);
+        }
+        const role = String(freshAdmins[fIdx].role || "staff").trim().toLowerCase();
+        const sess = issueSession("admin", freshAdmins[fIdx].email, role);
+        appendAudit(ss, freshAdmins[fIdx].email, "LOGIN", "AdminAuth", "SUCCESS", "Login admin");
+        return ok({
+          token: sess.token,
+          admin: sanitizeAdmin(freshAdmins[fIdx]),
+          expires_at: sess.expires_at,
+        });
+      });
+    }
+
+    if (endpoint === "/auth/logout" && method === "POST") {
+      const sess = verifySession(ss, token, null);
+      if (!sess) return fail(401, "Sesi berakhir atau tidak terautentikasi");
+      if (sess.typ === "admin") {
+        withLock(function () {
+          appendAudit(ss, sess.email, "LOGOUT", "AdminAuth", "SUCCESS", "Logout admin");
+          return null;
+        });
+      }
+      revokeSession(sess.jti);
+      return ok({});
+    }
+
+    if (endpoint === "/auth/user/register" && method === "POST") {
+      const settings = readSettingsMap(ss);
+      if (isMaintenanceActive(settings)) {
+        return fail(503, settings.maintenance_message || DEFAULT_SETTINGS.maintenance_message);
+      }
+
+      const name = String(body.name || "").trim();
+      const username = validateUsername(body.username);
+      const email = validateEmail(body.email);
+      const password = String(body.password || "");
+      const phone = body.phone ? normalizePhone(body.phone) : "";
+      const address = String(body.address || "").trim().slice(0, 300);
+      const branch = String(body.branch || "").trim().slice(0, 80);
+
+      if (!name || name.length < 2 || name.length > 80) {
+        return fail(400, "Nama wajib diisi (2-80 karakter)");
+      }
+      if (!username) return fail(400, "Username wajib 2-32 karakter dan diawali huruf/angka");
+      if (!email) return fail(400, "Format email tidak valid");
+      if (body.phone && !phone) return fail(400, "Format nomor HP tidak valid (9-15 digit)");
+      if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
+        return fail(400, "Password harus " + MIN_PASSWORD_LENGTH + "-" + MAX_PASSWORD_LENGTH + " karakter");
+      }
+      if (!getTokenSecret()) return fail(500, "Terjadi kesalahan pada server");
+
+      const preUsers = readRows(ss, "Users");
+      if (preUsers.some(function (u) { return String(u.email || "").toLowerCase() === email; })) {
+        return fail(409, "Email sudah terdaftar");
+      }
+      if (preUsers.some(function (u) { return String(u.username || "").toLowerCase() === username; })) {
+        return fail(409, "Username sudah digunakan");
+      }
+
+      const pwdHash = hashPassword(password);
+
+      return withLock(function () {
+        const users = readRows(ss, "Users");
+        if (users.some(function (u) { return String(u.email || "").toLowerCase() === email; })) {
+          return fail(409, "Email sudah terdaftar");
+        }
+        if (users.some(function (u) { return String(u.username || "").toLowerCase() === username; })) {
+          return fail(409, "Username sudah digunakan");
+        }
+
+        const nowIso = new Date().toISOString();
+        const savedAddrs = address
+          ? [
+              {
+                id: uniqueId("ADR"),
+                label: "Utama",
+                recipient: name,
+                phone: phone || "",
+                address: address,
+                branch: branch,
+                is_default: true,
+              },
+            ]
+          : [];
+        const user = {
+          id: uniqueId("USR"),
           name: name,
           email: email,
           username: username,
           password_hash: pwdHash,
-          phone: body.phone || "",
-          address: body.address || "",
+          phone: phone || "",
+          address: address,
           saved_addresses: JSON.stringify(savedAddrs),
-          branch: body.branch || "",
+          branch: branch,
           status: "Aktif",
           last_login: nowIso,
         };
         users.unshift(user);
-      }
-      writeAllRows(ss, "Users", users);
-      const anns = readRows(ss, "Announcements");
-      const exp = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
-      anns.unshift({
-        id: "ANN-" + String(Date.now()).slice(-6),
-        title: (users.length <= 10 ? "Selamat @" + username + "! Member Awal LessFille" : "Selamat Datang @" + username + "!"),
-        message: "Terima kasih sudah bergabung di Chicken LessFille Solo. Pakai voucher WELCOME5K sebelum hangus untuk potongan Rp 5.000!",
-        category: "milestone",
-        audience: "specific",
-        target_emails: email,
-        voucher_code: "WELCOME5K",
-        discount_type: "fixed",
-        discount_value: 5000,
-        min_order: 15000,
-        expires_at: exp,
-        active: true,
-        created_at: nowIso,
-        created_by: "system",
+        writeAllRows(ss, "Users", users);
+
+        const anns = readRows(ss, "Announcements");
+        const expDate = Utilities.formatDate(new Date(Date.now() + 30 * 86400000), "Asia/Jakarta", "yyyy-MM-dd");
+        const welcomeAnn = {
+          id: uniqueId("ANN"),
+          title:
+            users.length <= 10
+              ? "Selamat @" + username + "! Member Awal LessFille"
+              : "Selamat Datang @" + username + "!",
+          message:
+            "Terima kasih sudah bergabung di Chicken LessFille Solo. Pakai voucher WELCOME5K sebelum hangus untuk potongan Rp 5.000!",
+          category: "milestone",
+          audience: "specific",
+          target_emails: email,
+          voucher_code: "WELCOME5K",
+          discount_type: "fixed",
+          discount_value: 5000,
+          min_order: 15000,
+          expires_at: expDate,
+          active: true,
+          created_at: nowIso,
+          created_by: "system",
+        };
+        if (checkVoucherConflict(anns, welcomeAnn, null)) {
+          welcomeAnn.message = "Terima kasih sudah bergabung di Chicken LessFille Solo!";
+          welcomeAnn.voucher_code = "";
+          welcomeAnn.discount_value = 0;
+          welcomeAnn.min_order = 0;
+        }
+        anns.unshift(welcomeAnn);
+        writeAllRows(ss, "Announcements", anns);
+        appendAudit(ss, email, "CREATE", "Users:" + user.id, "SUCCESS", "Registrasi member");
+
+        const sess = issueSession("member", email, "member");
+        return ok({
+          token: sess.token,
+          user: sanitizeUser(user),
+          expires_at: sess.expires_at,
+        });
       });
-      writeAllRows(ss, "Announcements", anns);
-      const pubUser = Object.assign({}, user, { password_hash: "", saved_addresses: savedAddrs });
-      const tok = "lfu_" + Utilities.base64EncodeWebSafe(email + ":" + Date.now()).replace(/=+$/, "");
-      return jsonResponse({ token: tok, user: pubUser });
     }
+
     if (endpoint === "/auth/user/login" && method === "POST") {
-      const users = readRows(ss, "Users");
       const ident = String(body.identifier || body.email || "").trim().replace(/^@/, "").toLowerCase();
-      const pwdHash = sha256Hex(String(body.password || ""));
-      const idx = users.findIndex((u) => String(u.email || "").toLowerCase() === ident || String(u.username || "").toLowerCase() === ident);
-      if (idx < 0 || !users[idx].password_hash || users[idx].password_hash !== pwdHash) {
-        return jsonResponse({ error: "Akun atau password salah", code: 401 });
+      const password = String(body.password || "");
+      if (!ident || !password || password.length > MAX_PASSWORD_LENGTH) {
+        return fail(401, "Akun atau password salah");
       }
-      if (users[idx].status === "Blocked") return jsonResponse({ error: "Akun user diblokir", code: 403 });
-      users[idx].last_login = new Date().toISOString();
-      writeAllRows(ss, "Users", users);
-      const pubUser = Object.assign({}, users[idx], { password_hash: "" });
-      const tok = "lfu_" + Utilities.base64EncodeWebSafe(pubUser.email + ":" + Date.now()).replace(/=+$/, "");
-      return jsonResponse({ token: tok, user: pubUser });
-    }
-    if (endpoint === "/auth/user/profile" && method === "PUT") {
+
+      const globalRl = checkGlobalLoginRateLimit("member");
+      if (globalRl.blocked) return fail(429, "Terlalu banyak percobaan. Coba lagi nanti.");
+      const rlIdent = checkLoginRateLimit("member:" + ident);
+      if (rlIdent.blocked) return fail(429, "Terlalu banyak percobaan. Coba lagi nanti.");
+
       const users = readRows(ss, "Users");
-      const email = String(body.email || "").trim().toLowerCase();
-      const idx = users.findIndex((u) => String(u.email || "").toLowerCase() === email);
-      if (idx < 0) return jsonResponse({ error: "Akun user tidak ditemukan", code: 404 });
-      if (users[idx].status === "Blocked") return jsonResponse({ error: "Akun user diblokir", code: 403 });
-      if (body.username !== undefined) {
-        const cleanU = String(body.username).trim().replace(/^@/, "").toLowerCase();
-        if (cleanU && users.some((u, i) => i !== idx && String(u.username || "").toLowerCase() === cleanU)) {
-          return jsonResponse({ error: "Username sudah digunakan", code: 409 });
+      const idx = users.findIndex(function (u) {
+        return (
+          String(u.email || "").toLowerCase() === ident ||
+          (u.username && String(u.username).toLowerCase() === ident)
+        );
+      });
+      if (idx < 0 || !users[idx].password_hash) {
+        recordLoginFailure(rlIdent.key, rlIdent.count);
+        recordGlobalLoginFailure(globalRl.key, globalRl.count);
+        return fail(401, "Akun atau password salah");
+      }
+
+      const rlUser = checkLoginRateLimit("member_uid:" + String(users[idx].id || ""));
+      if (rlUser.blocked) return fail(429, "Terlalu banyak percobaan. Coba lagi nanti.");
+
+      const check = verifyPassword(password, users[idx].password_hash);
+      if (!check.valid) {
+        recordLoginFailure(rlIdent.key, rlIdent.count);
+        recordLoginFailure(rlUser.key, rlUser.count);
+        recordGlobalLoginFailure(globalRl.key, globalRl.count);
+        return fail(401, "Akun atau password salah");
+      }
+      if (String(users[idx].status || "") === "Blocked") {
+        return fail(403, "Akun diblokir");
+      }
+
+      clearLoginRateLimit(rlIdent.key);
+      clearLoginRateLimit(rlUser.key);
+      if (!getTokenSecret()) return fail(401, "Sesi berakhir atau tidak terautentikasi");
+
+      const rehashedPwd = check.needsRehash ? hashPassword(password) : null;
+
+      return withLock(function () {
+        const freshUsers = readRows(ss, "Users");
+        const fIdx = freshUsers.findIndex(function (u) {
+          return String(u.id) === String(users[idx].id);
+        });
+        if (fIdx < 0) return fail(401, "Akun atau password salah");
+        if (String(freshUsers[fIdx].status || "") === "Blocked") return fail(403, "Akun diblokir");
+        if (rehashedPwd) {
+          freshUsers[fIdx].password_hash = rehashedPwd;
         }
-        users[idx].username = cleanU;
-      }
-      if (body.name) users[idx].name = String(body.name).trim();
-      if (body.phone !== undefined) users[idx].phone = String(body.phone).trim();
-      if (body.address !== undefined) users[idx].address = String(body.address).trim();
-      if (body.branch !== undefined) users[idx].branch = String(body.branch).trim();
-      if (body.saved_addresses !== undefined) {
-        users[idx].saved_addresses = typeof body.saved_addresses === "string" ? body.saved_addresses : JSON.stringify(body.saved_addresses);
-      }
-      users[idx].last_login = new Date().toISOString();
-      writeAllRows(ss, "Users", users);
-      return jsonResponse({ user: Object.assign({}, users[idx], { password_hash: "" }) });
+        freshUsers[fIdx].last_login = new Date().toISOString();
+        writeAllRows(ss, "Users", freshUsers);
+
+        const sess = issueSession("member", freshUsers[fIdx].email, "member");
+        appendAudit(ss, freshUsers[fIdx].email, "LOGIN", "Users:" + freshUsers[fIdx].id, "SUCCESS", "Login member");
+        return ok({
+          token: sess.token,
+          user: sanitizeUser(freshUsers[fIdx]),
+          expires_at: sess.expires_at,
+        });
+      });
     }
 
-    // Protected Admin Endpoints
-    const admin = verifyToken(ss, token);
-    if (!admin) return jsonResponse({ error: "Sesi berakhir atau tidak terautentikasi", code: 401 });
+    if (endpoint === "/auth/user/profile" && (method === "GET" || method === "PUT")) {
+      const authRes = verifySessionDetailed(ss, token, "member");
+      if (authRes.blocked) return fail(403, "Akun diblokir");
+      if (!authRes.session) return fail(401, "Sesi berakhir atau tidak terautentikasi");
+      const memberSess = authRes.session;
 
-    if (endpoint === "/sync/import" && method === "POST" && body.dump) {
-      Object.keys(SHEET_SCHEMAS).forEach((sheetName) => {
-        if (sheetName === "Settings" && body.dump.Settings) {
-          const kv = Object.keys(body.dump.Settings).map((k) => ({ key: k, value: body.dump.Settings[k] }));
-          writeAllRows(ss, "Settings", kv);
-        } else if (Array.isArray(body.dump[sheetName])) {
-          writeAllRows(ss, sheetName, body.dump[sheetName]);
+      if (method === "GET") {
+        return ok({ user: sanitizeUser(memberSess.user) });
+      }
+
+      const settings = readSettingsMap(ss);
+      if (isMaintenanceActive(settings)) {
+        return fail(503, settings.maintenance_message || DEFAULT_SETTINGS.maintenance_message);
+      }
+
+      return withLock(function () {
+        const users = readRows(ss, "Users");
+        const idx = users.findIndex(function (u) {
+          return String(u.email || "").toLowerCase() === memberSess.email;
+        });
+        if (idx < 0) return fail(401, "Sesi berakhir atau tidak terautentikasi");
+        if (String(users[idx].status || "") === "Blocked") return fail(403, "Akun diblokir");
+
+        if (body.name !== undefined) {
+          const name = String(body.name || "").trim();
+          if (name.length < 2 || name.length > 80) return fail(400, "Nama harus 2-80 karakter");
+          users[idx].name = name;
         }
+        if (body.username !== undefined) {
+          const cleanU = validateUsername(body.username);
+          if (!cleanU) return fail(400, "Format username tidak valid");
+          if (
+            users.some(function (u, i) {
+              return i !== idx && String(u.username || "").toLowerCase() === cleanU;
+            })
+          ) {
+            return fail(409, "Username sudah digunakan");
+          }
+          users[idx].username = cleanU;
+        }
+        if (body.phone !== undefined) {
+          const rawP = String(body.phone || "").trim();
+          if (rawP) {
+            const p = normalizePhone(rawP);
+            if (!p) return fail(400, "Format nomor HP tidak valid (9-15 digit)");
+            users[idx].phone = p;
+          } else {
+            users[idx].phone = "";
+          }
+        }
+        if (body.address !== undefined) {
+          users[idx].address = String(body.address || "").trim().slice(0, 300);
+        }
+        if (body.branch !== undefined) {
+          users[idx].branch = String(body.branch || "").trim().slice(0, 80);
+        }
+        if (body.saved_addresses !== undefined) {
+          const parsedAddr = sanitizeSavedAddressesInput(body.saved_addresses);
+          if (parsedAddr.error) return fail(400, parsedAddr.error);
+          users[idx].saved_addresses = JSON.stringify(parsedAddr.value);
+        }
+        users[idx].last_login = new Date().toISOString();
+        writeAllRows(ss, "Users", users);
+        return ok({ user: sanitizeUser(users[idx]) });
       });
-      return jsonResponse({ ok: true });
     }
 
-    if (endpoint === "/sheets/init" && method === "POST") {
-      getOrCreateSheet(ss, body.sheet);
-      appendAudit(ss, admin.email, "INIT", body.sheet, "SUCCESS", "Inisialisasi sheet");
-      return jsonResponse({ ok: true });
-    }
+    /* -------------------- Public / Member Storefront Endpoints -------------------- */
 
-    if (endpoint === "/products" && method === "POST") {
+    if (endpoint === "/products" && method === "GET") {
       const rows = readRows(ss, "Products");
-      const item = Object.assign({ id: "PRD-" + String(Date.now()).slice(-5), updated_at: new Date().toISOString() }, body);
-      rows.unshift(item);
-      writeAllRows(ss, "Products", rows);
-      appendAudit(ss, admin.email, "CREATE", "Products:" + item.code, "SUCCESS", item.name);
-      return jsonResponse({ item: item });
+      const activeItems = rows
+        .filter(function (p) {
+          return String(p.status || "Aktif") === "Aktif";
+        })
+        .map(formatProductOut);
+      return ok({ items: activeItems, updated_at: new Date().toISOString() });
     }
-    if (endpoint === "/products/bulk" && method === "POST") {
-      const rows = readRows(ss, "Products");
-      (body.items || []).forEach((it) => {
-        const idx = rows.findIndex((p) => p.code && it.code && String(p.code) === String(it.code));
-        if (idx >= 0) rows[idx] = Object.assign({}, rows[idx], it, { updated_at: new Date().toISOString() });
-        else rows.unshift(Object.assign({ id: "PRD-" + String(Date.now()).slice(-5), updated_at: new Date().toISOString() }, it));
+
+    if (endpoint === "/settings" && method === "GET") {
+      const fullMap = readSettingsMap(ss);
+      const pubSettings = {};
+      PUBLIC_SETTING_KEYS.forEach(function (k) {
+        pubSettings[k] = fullMap[k];
       });
-      writeAllRows(ss, "Products", rows);
-      return jsonResponse({ count: (body.items || []).length });
-    }
-    if (endpoint.indexOf("/products/") === 0) {
-      const id = decodeURIComponent(endpoint.split("/")[2]);
-      let rows = readRows(ss, "Products");
-      if (method === "PUT") {
-        const idx = rows.findIndex((r) => String(r.id) === id);
-        if (idx === -1) return jsonResponse({ error: "Not found", code: 404 });
-        rows[idx] = Object.assign({}, rows[idx], body, { updated_at: new Date().toISOString() });
-        writeAllRows(ss, "Products", rows);
-        appendAudit(ss, admin.email, "UPDATE", "Products:" + id, "SUCCESS", rows[idx].name);
-        return jsonResponse({ item: rows[idx] });
-      }
-      if (method === "DELETE") {
-        rows = rows.filter((r) => String(r.id) !== id);
-        writeAllRows(ss, "Products", rows);
-        appendAudit(ss, admin.email, "DELETE", "Products:" + id, "SUCCESS", id);
-        return jsonResponse({ ok: true });
-      }
+      return ok({ settings: pubSettings });
     }
 
-    if (endpoint.indexOf("/transactions/") === 0) {
-      const id = decodeURIComponent(endpoint.split("/")[2]);
-      let rows = readRows(ss, "Transactions");
-      if (method === "PUT") {
-        const idx = rows.findIndex((r) => String(r.id) === id);
-        if (idx === -1) return jsonResponse({ error: "Not found", code: 404 });
-        rows[idx] = Object.assign({}, rows[idx], body);
-        writeAllRows(ss, "Transactions", rows);
-        appendAudit(ss, admin.email, "UPDATE", "Transactions:" + id, "SUCCESS", rows[idx].status);
-        return jsonResponse({ item: rows[idx] });
-      }
-      if (method === "DELETE") {
-        rows = rows.filter((r) => String(r.id) !== id);
-        writeAllRows(ss, "Transactions", rows);
-        appendAudit(ss, admin.email, "DELETE", "Transactions:" + id, "SUCCESS", id);
-        return jsonResponse({ ok: true });
-      }
+    if (endpoint === "/announcements" && method === "GET") {
+      const memberSess = token ? verifySession(ss, token, "member") : null;
+      const memberEmail = memberSess ? memberSess.email : null;
+      const todayYmd = todayJakartaYmd();
+      const rows = readRows(ss, "Announcements");
+      const items = rows
+        .filter(function (a) {
+          return isAnnouncementEligibleFor(a, memberEmail, todayYmd);
+        })
+        .map(sanitizeAnnouncementPublic);
+      return ok({ items: items });
     }
 
-    if (endpoint === "/schedules" && method === "GET") {
-      return jsonResponse({ items: readRows(ss, "Schedules") });
-    }
-    if (endpoint === "/schedules" && method === "POST") {
-      const rows = readRows(ss, "Schedules");
-      const item = Object.assign({ id: "SHF-" + String(Date.now()).slice(-5) }, body);
-      rows.unshift(item);
-      writeAllRows(ss, "Schedules", rows);
-      appendAudit(ss, admin.email, "CREATE", "Schedules:" + item.date, "SUCCESS", item.staff);
-      return jsonResponse({ item: item });
-    }
-    if (endpoint.indexOf("/schedules/") === 0) {
-      const id = decodeURIComponent(endpoint.split("/")[2]);
-      let rows = readRows(ss, "Schedules");
-      if (method === "PUT") {
-        const idx = rows.findIndex((r) => String(r.id) === id);
-        if (idx === -1) return jsonResponse({ error: "Not found", code: 404 });
-        rows[idx] = Object.assign({}, rows[idx], body);
-        writeAllRows(ss, "Schedules", rows);
-        appendAudit(ss, admin.email, "UPDATE", "Schedules:" + id, "SUCCESS", rows[idx].staff);
-        return jsonResponse({ item: rows[idx] });
+    if (endpoint === "/transactions" && method === "POST") {
+      const settings = readSettingsMap(ss);
+      if (isMaintenanceActive(settings)) {
+        return fail(503, settings.maintenance_message || DEFAULT_SETTINGS.maintenance_message);
       }
-      if (method === "DELETE") {
-        rows = rows.filter((r) => String(r.id) !== id);
-        writeAllRows(ss, "Schedules", rows);
-        appendAudit(ss, admin.email, "DELETE", "Schedules:" + id, "SUCCESS", id);
-        return jsonResponse({ ok: true });
+
+      const rawItems = body.items;
+      if (!Array.isArray(rawItems) || rawItems.length === 0) {
+        return fail(400, "Daftar item pesanan wajib diisi");
       }
-    }
+      if (rawItems.length > MAX_ORDER_ITEMS) {
+        return fail(400, "Maksimal " + MAX_ORDER_ITEMS + " baris item per pesanan");
+      }
 
-    if (endpoint === "/users" && method === "GET") {
-      return jsonResponse({ items: readRows(ss, "Users") });
-    }
-    if (endpoint.indexOf("/users/") === 0 && method === "PUT") {
-      const id = decodeURIComponent(endpoint.split("/")[2]);
-      const rows = readRows(ss, "Users");
-      const idx = rows.findIndex((r) => String(r.id) === id);
-      if (idx === -1) return jsonResponse({ error: "Not found", code: 404 });
-      rows[idx] = Object.assign({}, rows[idx], body);
-      writeAllRows(ss, "Users", rows);
-      appendAudit(ss, admin.email, "UPDATE", "Users:" + id, "SUCCESS", rows[idx].status);
-      return jsonResponse({ item: rows[idx] });
-    }
+      const parsedItems = [];
+      for (let i = 0; i < rawItems.length; i++) {
+        const it = rawItems[i] || {};
+        const code = normalizeMenuCode(it.code !== undefined ? it.code : it.menuCode);
+        if (!code) return fail(400, "Kode menu tidak valid");
+        const qty = toStrictInt(it.qty);
+        if (qty === null || qty < 1 || qty > MAX_ITEM_QTY) {
+          return fail(400, "Jumlah item harus bilangan bulat 1-" + MAX_ITEM_QTY);
+        }
+        const upgradeFlag = it.upgrade !== undefined ? it.upgrade : it.upgradeCombo;
+        parsedItems.push({
+          code: code,
+          qty: qty,
+          upgrade: Boolean(upgradeFlag),
+        });
+      }
 
-    if (endpoint === "/settings" && method === "PUT") {
-      const current = readRows(ss, "Settings");
-      const map = {};
-      current.forEach((r) => {
-        map[r.key] = String(r.value);
+      const cust = body.customer && typeof body.customer === "object" ? body.customer : {};
+      const custName = String(cust.name || "").trim();
+      if (custName.length < 2 || custName.length > 80) {
+        return fail(400, "Nama pelanggan wajib diisi (2-80 karakter)");
+      }
+      const custPhone = normalizePhone(cust.phone);
+      if (!custPhone) return fail(400, "Nomor HP pelanggan tidak valid (9-15 digit)");
+
+      let memberSess = null;
+      if (token) {
+        const authRes = verifySessionDetailed(ss, token, "member");
+        if (authRes.blocked) return fail(403, "Akun diblokir");
+        if (!authRes.session) return fail(401, "Sesi berakhir atau tidak terautentikasi");
+        memberSess = authRes.session;
+      }
+
+      let custEmail = "";
+      if (memberSess) {
+        custEmail = memberSess.email;
+      } else if (cust.email && String(cust.email).trim()) {
+        const validEmail = validateEmail(cust.email);
+        if (!validEmail) return fail(400, "Format email pelanggan tidak valid");
+        custEmail = validEmail;
+      }
+
+      const orderType = cust.order_type ? String(cust.order_type).trim() : "Take-Away";
+      if (orderType !== "Dine-In" && orderType !== "Take-Away") {
+        return fail(400, "Tipe pesanan harus Dine-In atau Take-Away");
+      }
+      const branch = String(cust.branch || "").trim().slice(0, 80);
+      const address = String(cust.address || "").trim().slice(0, 300);
+      const notes = String(cust.notes || "").trim().slice(0, 300);
+      const voucherCodeInput = String(body.voucher_code || "").trim().toUpperCase();
+      const clientOrderId = String(body.client_order_id || "").trim().slice(0, 80);
+      if (clientOrderId && clientOrderId.length < 8) {
+        return fail(400, "client_order_id minimal 8 karakter");
+      }
+
+      return withLock(function () {
+        if (!memberSess && custEmail) {
+          const users = readRows(ss, "Users");
+          const blockedUser = users.find(function (u) {
+            return String(u.email || "").toLowerCase() === custEmail && String(u.status || "") === "Blocked";
+          });
+          if (blockedUser) return fail(403, "Akun diblokir");
+        }
+
+        const cache = CacheService.getScriptCache();
+        let idemKey = null;
+        if (clientOrderId) {
+          idemKey = "idem_tx_" + sha256Hex(clientOrderId + ":" + custPhone + ":" + custEmail);
+          const cachedResp = cache.get(idemKey);
+          if (cachedResp) {
+            return ContentService.createTextOutput(cachedResp).setMimeType(ContentService.MimeType.JSON);
+          }
+        }
+
+        const products = readRows(ss, "Products");
+        const prodByCode = {};
+        for (let i = 0; i < products.length; i++) {
+          const nc = normalizeMenuCode(products[i].code);
+          if (nc) prodByCode[nc] = products[i];
+        }
+
+        const totalQtyByCode = {};
+        const canonicalItems = [];
+        let subtotal = 0;
+
+        for (let i = 0; i < parsedItems.length; i++) {
+          const it = parsedItems[i];
+          const prod = prodByCode[it.code];
+          if (!prod || String(prod.status || "Aktif") !== "Aktif") {
+            return fail(400, "Produk tidak ditemukan atau tidak aktif: " + it.code);
+          }
+          if (it.upgrade && !isUpgradeEligible(prod.category)) {
+            return fail(400, "Upgrade paket tidak berlaku untuk item: " + prod.name);
+          }
+          const unitPrice = toStrictInt(prod.price);
+          if (unitPrice === null || unitPrice < 0) {
+            logInternalError("invalidProductPrice", new Error("Corrupted price for product " + it.code));
+            return fail(409, "Harga produk tidak valid, silakan hubungi admin");
+          }
+          totalQtyByCode[it.code] = (totalQtyByCode[it.code] || 0) + it.qty;
+          const upgradePrice = it.upgrade ? UPGRADE_PRICE_IDR : 0;
+          const lineTotal = (unitPrice + upgradePrice) * it.qty;
+          subtotal += lineTotal;
+          canonicalItems.push({
+            code: it.code,
+            name: String(prod.name || ""),
+            variant: String(prod.variant || ""),
+            qty: it.qty,
+            unit_price: unitPrice,
+            upgrade: it.upgrade,
+            upgrade_price: upgradePrice,
+            line_total: lineTotal,
+          });
+        }
+
+        const requestedCodes = Object.keys(totalQtyByCode);
+        const stockByCode = {};
+        for (let i = 0; i < requestedCodes.length; i++) {
+          const code = requestedCodes[i];
+          const prod = prodByCode[code];
+          const rawStock = prod.stock;
+          const currentStock =
+            rawStock === "" || rawStock === null || rawStock === undefined ? 0 : toStrictInt(rawStock);
+          if (currentStock === null || currentStock < 0) {
+            logInternalError("invalidProductStock", new Error("Corrupted stock for product " + code));
+            return fail(409, "Stok produk tidak valid, silakan hubungi admin");
+          }
+          if (currentStock < totalQtyByCode[code]) {
+            return fail(409, "Stok tidak cukup untuk " + prod.name, {
+              code: "OUT_OF_STOCK",
+              product_code: code,
+              available: currentStock,
+            });
+          }
+          stockByCode[code] = currentStock;
+        }
+
+        let discountIdr = 0;
+        let appliedVoucher = "";
+        if (voucherCodeInput) {
+          const todayYmd = todayJakartaYmd();
+          const anns = readRows(ss, "Announcements");
+          const matchedCode = anns.filter(function (a) {
+            return String(a.voucher_code || "").trim().toUpperCase() === voucherCodeInput;
+          });
+          if (matchedCode.length === 0) {
+            return fail(400, "Kode voucher tidak ditemukan");
+          }
+
+          let eligibleCount = 0;
+          let eligibleDiscount = 0;
+          let failPriority = 0;
+          let failCode = 400;
+          let failReason = "Voucher tidak berlaku";
+
+          function recordVoucherFail(priority, code, reason) {
+            if (priority > failPriority) {
+              failPriority = priority;
+              failCode = code;
+              failReason = reason;
+            }
+          }
+
+          for (let i = 0; i < matchedCode.length; i++) {
+            const a = matchedCode[i];
+            if (!toBool(a.active, false)) {
+              recordVoucherFail(1, 400, "Voucher tidak aktif");
+              continue;
+            }
+            const aud = String(a.audience || "all").trim().toLowerCase();
+            if (aud === "specific") {
+              if (!memberSess) {
+                recordVoucherFail(2, 403, "Voucher khusus member, silakan masuk terlebih dahulu");
+                continue;
+              }
+              const targets = parseTargetEmailList(a.target_emails);
+              if (targets.indexOf(memberSess.email) < 0) {
+                recordVoucherFail(2, 403, "Voucher tidak berlaku untuk akun ini");
+                continue;
+              }
+            }
+            const exp = cellToYmd(a.expires_at);
+            if (exp && exp < todayYmd) {
+              recordVoucherFail(3, 400, "Voucher sudah kedaluwarsa");
+              continue;
+            }
+            const minOrder = Math.max(0, Number(a.min_order) || 0);
+            if (subtotal < minOrder) {
+              recordVoucherFail(4, 400, "Minimal belanja untuk voucher ini adalah Rp " + minOrder);
+              continue;
+            }
+            const d = computeVoucherDiscount(a, subtotal);
+            if (d <= 0) {
+              recordVoucherFail(1, 400, "Voucher tidak memiliki nilai diskon valid");
+              continue;
+            }
+            eligibleCount++;
+            if (eligibleCount === 1) {
+              eligibleDiscount = d;
+            }
+          }
+
+          if (eligibleCount > 1) {
+            logInternalError("voucherConflict", new Error("Duplicate active voucher code: " + voucherCodeInput));
+            return fail(409, "Konflik konfigurasi voucher, silakan hubungi admin");
+          }
+          if (eligibleCount === 0) {
+            return fail(failCode, failReason);
+          }
+          discountIdr = eligibleDiscount;
+          appliedVoucher = voucherCodeInput;
+        }
+
+        const amount = Math.max(0, subtotal - discountIdr);
+        const nowIso = new Date().toISOString();
+
+        for (let i = 0; i < requestedCodes.length; i++) {
+          const code = requestedCodes[i];
+          const prod = prodByCode[code];
+          prod.code = code;
+          prod.stock = stockByCode[code] - totalQtyByCode[code];
+          prod.updated_at = nowIso;
+        }
+        writeAllRows(ss, "Products", products);
+
+        const descParts = canonicalItems.map(function (ci) {
+          return ci.name + (ci.variant ? " (" + ci.variant + ")" : "") + (ci.upgrade ? " +Paket" : "") + " x" + ci.qty;
+        });
+        let description = descParts.join(", ");
+        if (orderType) description += " [" + orderType + "]";
+        if (address) description += " | Alamat: " + address;
+        if (notes) description += " | Catatan: " + notes;
+
+        const tx = {
+          id: uniqueId("TX"),
+          timestamp: nowIso,
+          user_name: custName,
+          user_email: custEmail,
+          description: description.slice(0, 500),
+          category: "Penjualan Menu",
+          type: "IN",
+          amount: amount,
+          status: "Proses",
+          branch: branch,
+          user_phone: custPhone,
+          subtotal: subtotal,
+          discount_idr: discountIdr,
+          voucher_code: appliedVoucher,
+          items_json: JSON.stringify(canonicalItems),
+          stock_restored: "",
+        };
+
+        const txRows = readRows(ss, "Transactions");
+        txRows.unshift(tx);
+        writeAllRows(ss, "Transactions", txRows);
+        appendAudit(
+          ss,
+          custEmail || custName,
+          "ORDER_CREATE",
+          "Transactions:" + tx.id,
+          "SUCCESS",
+          "IN Rp " + amount + (appliedVoucher ? " (" + appliedVoucher + ")" : "")
+        );
+
+        const responseObj = { ok: true, code: 200, item: formatTransactionOut(tx) };
+        const responseStr = JSON.stringify(responseObj);
+        if (idemKey) {
+          try {
+            cache.put(idemKey, responseStr, IDEMPOTENCY_TTL_SEC);
+          } catch (cacheErr) {
+            logInternalError("idemCachePut", cacheErr);
+          }
+        }
+        return ContentService.createTextOutput(responseStr).setMimeType(ContentService.MimeType.JSON);
       });
-      Object.keys(body).forEach((k) => {
-        map[k] = String(body[k]);
+    }
+
+    if (endpoint === "/transactions/lookup" && method === "POST") {
+      const id = String(body.id || "").trim();
+      const rawContact = String(body.contact || "").trim();
+      if (!id || !rawContact) return fail(404, "Pesanan tidak ditemukan");
+
+      const contactEmail = validateEmail(rawContact);
+      const contactPhone = normalizePhone(rawContact);
+      const normalizedContact = contactEmail || contactPhone;
+      if (!normalizedContact) return fail(404, "Pesanan tidak ditemukan");
+
+      if (!checkAndIncrementLookupRateLimit(normalizedContact, id)) {
+        return fail(429, "Terlalu banyak percobaan. Coba lagi nanti.");
+      }
+
+      const rows = readRows(ss, "Transactions");
+      const found = rows.find(function (t) {
+        if (String(t.id || "") !== id) return false;
+        if (String(t.type || "IN") !== "IN") return false;
+        const emailMatch = contactEmail && String(t.user_email || "").toLowerCase() === contactEmail;
+        const phoneMatch = contactPhone && normalizePhone(t.user_phone) === contactPhone;
+        return Boolean(emailMatch || phoneMatch);
       });
-      writeAllRows(
-        ss,
-        "Settings",
-        Object.keys(map).map((k) => ({ key: k, value: map[k] }))
-      );
-      appendAudit(ss, admin.email, "SETTINGS", "Settings", "SUCCESS", "Update settings");
-      return jsonResponse({ settings: map });
+      if (!found) return fail(404, "Pesanan tidak ditemukan");
+
+      const formatted = formatTransactionOut(found);
+      return ok({
+        item: {
+          id: formatted.id,
+          timestamp: formatted.timestamp,
+          status: formatted.status,
+          type: formatted.type,
+          amount: formatted.amount,
+          subtotal: formatted.subtotal,
+          discount_idr: formatted.discount_idr,
+          voucher_code: formatted.voucher_code,
+          items: formatted.items,
+          user_name: formatted.user_name,
+          branch: formatted.branch,
+          category: formatted.category,
+        },
+      });
+    }
+
+    if (endpoint === "/transactions/my" && method === "GET") {
+      const authRes = verifySessionDetailed(ss, token, "member");
+      if (authRes.blocked) return fail(403, "Akun diblokir");
+      if (!authRes.session) return fail(401, "Sesi berakhir atau tidak terautentikasi");
+      const memberSess = authRes.session;
+      const rows = readRows(ss, "Transactions");
+      const mine = rows
+        .filter(function (t) {
+          return String(t.user_email || "").toLowerCase() === memberSess.email && String(t.type || "IN") === "IN";
+        })
+        .map(formatTransactionOut);
+      return ok({ items: mine });
+    }
+
+    /* -------------------- Explicitly Removed Endpoints -------------------- */
+
+    if (
+      (endpoint === "/users" && method === "POST") ||
+      (endpoint === "/audit" && method === "POST") ||
+      endpoint === "/sync/import" ||
+      endpoint === "/reset" ||
+      endpoint === "/sheets/init"
+    ) {
+      return fail(404, "Endpoint not found");
+    }
+
+    /* -------------------- Protected Admin Endpoints -------------------- */
+
+    const adminSess = verifySession(ss, token, "admin");
+    if (!adminSess) return fail(401, "Sesi berakhir atau tidak terautentikasi");
+    const admin = adminSess.admin;
+    const isOwner = adminSess.role === "owner";
+
+    if (endpoint === "/auth/session" && method === "GET") {
+      return ok({ admin: sanitizeAdmin(admin), expires_at: adminSess.expires_at });
     }
 
     if (endpoint === "/auth/profile" && method === "PUT") {
-      const admins = readRows(ss, "AdminAuth");
-      const idx = admins.findIndex((a) => a.email === admin.email);
-      if (idx >= 0) {
-        admins[idx].name = body.name || admins[idx].name;
-        admins[idx].email = String(body.email || admins[idx].email).toLowerCase();
+      const newName = String(body.name || "").trim();
+      if (newName.length < 2 || newName.length > 80) {
+        return fail(400, "Nama admin harus 2-80 karakter");
+      }
+      return withLock(function () {
+        const admins = readRows(ss, "AdminAuth");
+        const idx = admins.findIndex(function (a) {
+          return String(a.email || "").toLowerCase() === adminSess.email;
+        });
+        if (idx < 0) return fail(404, "Admin tidak ditemukan");
+        admins[idx].name = newName;
         admins[idx].updated_at = new Date().toISOString();
         writeAllRows(ss, "AdminAuth", admins);
-        appendAudit(ss, admin.email, "UPDATE", "AdminAuth", "SUCCESS", "Update profil");
-        return jsonResponse({ admin: admins[idx] });
-      }
+        appendAudit(ss, adminSess.email, "UPDATE", "AdminAuth:" + admins[idx].id, "SUCCESS", "Update nama profil admin");
+        return ok({ admin: sanitizeAdmin(admins[idx]) });
+      });
     }
 
     if (endpoint === "/auth/password" && method === "PUT") {
-      const admins = readRows(ss, "AdminAuth");
-      const idx = admins.findIndex((a) => a.email === admin.email);
-      if (idx >= 0 && admins[idx].password_hash === sha256Hex(String(body.oldPassword || ""))) {
-        admins[idx].password_hash = sha256Hex(String(body.newPassword || ""));
+      const oldPassword = String(body.oldPassword || "");
+      const newPassword = String(body.newPassword || "");
+      if (newPassword.length < MIN_PASSWORD_LENGTH || newPassword.length > MAX_PASSWORD_LENGTH) {
+        return fail(400, "Password harus " + MIN_PASSWORD_LENGTH + "-" + MAX_PASSWORD_LENGTH + " karakter");
+      }
+
+      const currentAdmins = readRows(ss, "AdminAuth");
+      const currentIdx = currentAdmins.findIndex(function (a) {
+        return String(a.email || "").toLowerCase() === adminSess.email;
+      });
+      if (currentIdx < 0) return fail(401, "Sesi berakhir atau tidak terautentikasi");
+      const originalHash = String(currentAdmins[currentIdx].password_hash || "");
+      const check = verifyPassword(oldPassword, originalHash);
+      if (!check.valid) return fail(400, "Password lama tidak sesuai");
+
+      const newPwdHash = hashPassword(newPassword);
+
+      return withLock(function () {
+        const admins = readRows(ss, "AdminAuth");
+        const idx = admins.findIndex(function (a) {
+          return String(a.email || "").toLowerCase() === adminSess.email;
+        });
+        if (idx < 0) return fail(401, "Sesi berakhir atau tidak terautentikasi");
+        if (!constantTimeEqual(String(admins[idx].password_hash || ""), originalHash)) {
+          return fail(409, "Password baru saja diubah di sesi lain, silakan coba lagi");
+        }
+
+        admins[idx].password_hash = newPwdHash;
         admins[idx].updated_at = new Date().toISOString();
         writeAllRows(ss, "AdminAuth", admins);
-        appendAudit(ss, admin.email, "UPDATE", "AdminAuth", "SUCCESS", "Ubah password");
-        return jsonResponse({ ok: true });
-      }
-      return jsonResponse({ error: "Password lama tidak sesuai", code: 400 });
-    }
-
-    if (endpoint === "/audit" && method === "GET") {
-      return jsonResponse({ items: readRows(ss, "AuditLog") });
-    }
-    if (endpoint === "/audit" && method === "POST") {
-      appendAudit(ss, admin.email, body.action || "INFO", body.target || "-", body.status || "SUCCESS", body.details || "");
-      return jsonResponse({ ok: true });
-    }
-
-    if (endpoint === "/backup" && method === "GET") {
-      const dump = {};
-      Object.keys(SHEET_SCHEMAS).forEach((s) => {
-        dump[s] = readRows(ss, s);
+        bumpAdminPasswordVersion(adminSess.email);
+        appendAudit(ss, adminSess.email, "PASSWORD_CHANGE", "AdminAuth:" + admins[idx].id, "SUCCESS", "Ubah password admin");
+        revokeSession(adminSess.jti);
+        return ok({ require_relogin: true });
       });
-      return jsonResponse({ dump: dump });
+    }
+
+    /* ---- Admin Products (Owner & Staff) ---- */
+
+    if (endpoint === "/admin/products" && method === "GET") {
+      const rows = readRows(ss, "Products").map(formatProductOut);
+      return ok({ items: rows });
+    }
+
+    if (endpoint === "/admin/products" && method === "POST") {
+      const v = validateProductFields(body, true);
+      if (v.error) return fail(400, v.error);
+
+      return withLock(function () {
+        const rows = readRows(ss, "Products");
+        if (rows.some(function (p) { return normalizeMenuCode(p.code) === v.value.code; })) {
+          return fail(409, "Kode barang sudah dipakai");
+        }
+        const item = Object.assign(
+          { id: uniqueId("PRD"), updated_at: new Date().toISOString() },
+          v.value
+        );
+        rows.unshift(item);
+        writeAllRows(ss, "Products", rows);
+        appendAudit(ss, adminSess.email, "CREATE", "Products:" + item.code, "SUCCESS", item.name);
+        return ok({ item: formatProductOut(item) });
+      });
+    }
+
+    if (endpoint === "/admin/products/import" && method === "POST") {
+      const items = body.items;
+      if (!Array.isArray(items) || items.length === 0) {
+        return fail(400, "Daftar produk impor kosong");
+      }
+      if (items.length > MAX_IMPORT_ROWS) {
+        return fail(400, "Maksimal " + MAX_IMPORT_ROWS + " baris per impor");
+      }
+
+      const validated = [];
+      const errors = [];
+      const seenCodes = {};
+      for (let i = 0; i < items.length; i++) {
+        const res = validateProductFields(items[i] || {}, true);
+        if (res.error) {
+          errors.push({ row: i + 1, error: res.error });
+        } else if (seenCodes[res.value.code]) {
+          errors.push({ row: i + 1, error: "Kode duplikat di file impor: " + res.value.code });
+        } else {
+          seenCodes[res.value.code] = true;
+          validated.push(res.value);
+        }
+      }
+      if (errors.length > 0) {
+        return fail(400, "Terdapat kesalahan validasi pada data impor", { errors: errors });
+      }
+
+      return withLock(function () {
+        const rows = readRows(ss, "Products");
+        const nowIso = new Date().toISOString();
+        let imported = 0;
+        let updated = 0;
+
+        for (let i = 0; i < validated.length; i++) {
+          const v = validated[i];
+          const idx = rows.findIndex(function (p) {
+            return normalizeMenuCode(p.code) === v.code;
+          });
+          if (idx >= 0) {
+            rows[idx] = Object.assign({}, rows[idx], v, { updated_at: nowIso });
+            updated++;
+          } else {
+            rows.unshift(Object.assign({ id: uniqueId("PRD"), updated_at: nowIso }, v));
+            imported++;
+          }
+        }
+
+        writeAllRows(ss, "Products", rows);
+        appendAudit(
+          ss,
+          adminSess.email,
+          "IMPORT",
+          "Products",
+          "SUCCESS",
+          "Import " + imported + " baru, " + updated + " diperbarui"
+        );
+        return ok({ imported: imported, updated: updated });
+      });
+    }
+
+    if (endpoint.indexOf("/admin/products/") === 0) {
+      const id = safeDecodeSegment(endpoint.slice("/admin/products/".length));
+      if (!id) return fail(400, "ID barang tidak valid");
+      if (method === "PUT") {
+        const v = validateProductFields(body, false);
+        if (v.error) return fail(400, v.error);
+
+        return withLock(function () {
+          const rows = readRows(ss, "Products");
+          const idx = rows.findIndex(function (r) { return String(r.id) === id; });
+          if (idx < 0) return fail(404, "Barang tidak ditemukan");
+          if (v.value.code) {
+            const dup = rows.some(function (r, i) {
+              return i !== idx && normalizeMenuCode(r.code) === v.value.code;
+            });
+            if (dup) return fail(409, "Kode barang sudah dipakai");
+          }
+          rows[idx] = Object.assign({}, rows[idx], v.value, { updated_at: new Date().toISOString() });
+          rows[idx].code = normalizeMenuCode(rows[idx].code) || String(rows[idx].code || "");
+          writeAllRows(ss, "Products", rows);
+          appendAudit(ss, adminSess.email, "UPDATE", "Products:" + id, "SUCCESS", rows[idx].name);
+          return ok({ item: formatProductOut(rows[idx]) });
+        });
+      }
+      if (method === "DELETE") {
+        return withLock(function () {
+          const rows = readRows(ss, "Products");
+          const idx = rows.findIndex(function (r) { return String(r.id) === id; });
+          if (idx < 0) return fail(404, "Barang tidak ditemukan");
+          const removedName = rows[idx].name;
+          rows.splice(idx, 1);
+          writeAllRows(ss, "Products", rows);
+          appendAudit(ss, adminSess.email, "DELETE", "Products:" + id, "SUCCESS", removedName || id);
+          return ok({});
+        });
+      }
+    }
+
+    /* ---- Admin Transactions (Owner & Staff; DELETE Owner Only) ---- */
+
+    if (endpoint === "/transactions" && method === "GET") {
+      const rows = readRows(ss, "Transactions").map(formatTransactionOut);
+      return ok({ items: rows });
+    }
+
+    if (endpoint === "/admin/transactions" && method === "POST") {
+      const txType = String(body.type || "").trim().toUpperCase();
+      if (txType !== "IN" && txType !== "OUT") {
+        return fail(400, "Tipe transaksi harus IN atau OUT");
+      }
+      const amount = toStrictInt(body.amount);
+      if (amount === null || amount <= 0) {
+        return fail(400, "Nominal transaksi harus bilangan bulat > 0");
+      }
+      const category = String(body.category || (txType === "OUT" ? "Pengeluaran" : "Pemasukan")).trim().slice(0, 60);
+      const description = String(body.description || "").trim();
+      if (!description || description.length > 300) {
+        return fail(400, "Deskripsi wajib diisi (maks 300 karakter)");
+      }
+      const status = String(body.status || "Selesai").trim();
+      if (status !== "Proses" && status !== "Selesai" && status !== "Batal") {
+        return fail(400, "Status harus Proses, Selesai, atau Batal");
+      }
+      const branch = String(body.branch || "").trim().slice(0, 80);
+      let ts = new Date().toISOString();
+      if (body.timestamp !== undefined && String(body.timestamp).trim() !== "") {
+        const rawTs = String(body.timestamp).trim().slice(0, 40);
+        if (isNaN(Date.parse(rawTs))) {
+          return fail(400, "Format timestamp transaksi tidak valid");
+        }
+        ts = rawTs;
+      }
+
+      return withLock(function () {
+        const rows = readRows(ss, "Transactions");
+        const tx = {
+          id: uniqueId("TX"),
+          timestamp: ts,
+          user_name: admin.name || adminSess.email,
+          user_email: adminSess.email,
+          description: description,
+          category: category,
+          type: txType,
+          amount: amount,
+          status: status,
+          branch: branch,
+          user_phone: "",
+          subtotal: amount,
+          discount_idr: 0,
+          voucher_code: "",
+          items_json: "",
+          stock_restored: "",
+        };
+        rows.unshift(tx);
+        writeAllRows(ss, "Transactions", rows);
+        appendAudit(ss, adminSess.email, "CREATE", "Transactions:" + tx.id, "SUCCESS", txType + " Rp " + amount);
+        return ok({ item: formatTransactionOut(tx) });
+      });
+    }
+
+    if (endpoint.indexOf("/transactions/") === 0) {
+      const id = safeDecodeSegment(endpoint.slice("/transactions/".length));
+      if (!id) return fail(400, "ID transaksi tidak valid");
+      if (method === "PUT") {
+        return withLock(function () {
+          const rows = readRows(ss, "Transactions");
+          const idx = rows.findIndex(function (r) { return String(r.id) === id; });
+          if (idx < 0) return fail(404, "Transaksi tidak ditemukan");
+
+          const currentStatus = String(rows[idx].status || "Proses");
+          let statusChanged = false;
+          if (body.status !== undefined) {
+            const nextStatus = String(body.status || "").trim();
+            if (nextStatus !== "Proses" && nextStatus !== "Selesai" && nextStatus !== "Batal") {
+              return fail(400, "Status tidak valid");
+            }
+            if (nextStatus !== currentStatus) {
+              if (currentStatus !== "Proses") {
+                return fail(409, "Status final (" + currentStatus + ") tidak dapat diubah");
+              }
+              rows[idx].status = nextStatus;
+              statusChanged = true;
+
+              if (
+                nextStatus === "Batal" &&
+                String(rows[idx].type || "IN") === "IN" &&
+                !toBool(rows[idx].stock_restored, false)
+              ) {
+                const items = parseItemsJson(rows[idx].items_json);
+                if (items.length > 0) {
+                  const products = readRows(ss, "Products");
+                  const nowIso = new Date().toISOString();
+                  for (let i = 0; i < items.length; i++) {
+                    const code = normalizeMenuCode(items[i].code);
+                    const qty = toStrictInt(items[i].qty) || 0;
+                    if (code && qty > 0) {
+                      const prod = products.find(function (p) { return normalizeMenuCode(p.code) === code; });
+                      if (prod) {
+                        prod.code = code;
+                        prod.stock = Math.max(0, Number(prod.stock) || 0) + qty;
+                        prod.updated_at = nowIso;
+                      }
+                    }
+                  }
+                  writeAllRows(ss, "Products", products);
+                }
+                rows[idx].stock_restored = "true";
+              }
+            }
+          }
+          if (body.branch !== undefined) {
+            rows[idx].branch = String(body.branch || "").trim().slice(0, 80);
+          }
+          if (body.description !== undefined) {
+            rows[idx].description = String(body.description || "").trim().slice(0, 500);
+          }
+
+          writeAllRows(ss, "Transactions", rows);
+          appendAudit(
+            ss,
+            adminSess.email,
+            statusChanged ? "STATUS" : "UPDATE",
+            "Transactions:" + id,
+            "SUCCESS",
+            rows[idx].status
+          );
+          return ok({ item: formatTransactionOut(rows[idx]) });
+        });
+      }
+
+      if (method === "DELETE") {
+        if (!isOwner) return fail(403, "Akses ditolak");
+        return withLock(function () {
+          const rows = readRows(ss, "Transactions");
+          const idx = rows.findIndex(function (r) { return String(r.id) === id; });
+          if (idx < 0) return fail(404, "Transaksi tidak ditemukan");
+          rows.splice(idx, 1);
+          writeAllRows(ss, "Transactions", rows);
+          appendAudit(ss, adminSess.email, "DELETE", "Transactions:" + id, "SUCCESS", id);
+          return ok({});
+        });
+      }
+    }
+
+    /* ---- Admin Schedules (Owner & Staff) ---- */
+
+    if (endpoint === "/schedules" && method === "GET") {
+      return ok({ items: readRows(ss, "Schedules").map(formatScheduleOut) });
+    }
+
+    if (endpoint === "/schedules" && method === "POST") {
+      const v = validateScheduleFields(body, null);
+      if (v.error) return fail(400, v.error);
+
+      return withLock(function () {
+        const rows = readRows(ss, "Schedules");
+        const item = Object.assign({ id: uniqueId("SHF") }, v.value);
+        rows.unshift(item);
+        writeAllRows(ss, "Schedules", rows);
+        appendAudit(ss, adminSess.email, "CREATE", "Schedules:" + item.date, "SUCCESS", item.staff);
+        return ok({ item: formatScheduleOut(item) });
+      });
+    }
+
+    if (endpoint.indexOf("/schedules/") === 0) {
+      const id = safeDecodeSegment(endpoint.slice("/schedules/".length));
+      if (!id) return fail(400, "ID jadwal tidak valid");
+      if (method === "PUT") {
+        return withLock(function () {
+          const rows = readRows(ss, "Schedules");
+          const idx = rows.findIndex(function (r) { return String(r.id) === id; });
+          if (idx < 0) return fail(404, "Jadwal tidak ditemukan");
+          const v = validateScheduleFields(body, rows[idx]);
+          if (v.error) return fail(400, v.error);
+          rows[idx] = Object.assign({ id: id }, v.value);
+          writeAllRows(ss, "Schedules", rows);
+          appendAudit(ss, adminSess.email, "UPDATE", "Schedules:" + id, "SUCCESS", rows[idx].staff);
+          return ok({ item: formatScheduleOut(rows[idx]) });
+        });
+      }
+      if (method === "DELETE") {
+        return withLock(function () {
+          const rows = readRows(ss, "Schedules");
+          const idx = rows.findIndex(function (r) { return String(r.id) === id; });
+          if (idx < 0) return fail(404, "Jadwal tidak ditemukan");
+          rows.splice(idx, 1);
+          writeAllRows(ss, "Schedules", rows);
+          appendAudit(ss, adminSess.email, "DELETE", "Schedules:" + id, "SUCCESS", id);
+          return ok({});
+        });
+      }
+    }
+
+    /* ---- Admin Users (GET Owner & Staff; Write Owner Only) ---- */
+
+    if (endpoint === "/users" && method === "GET") {
+      const rows = readRows(ss, "Users").map(sanitizeUser);
+      return ok({ items: rows });
+    }
+
+    if (endpoint === "/admin/users" && method === "POST") {
+      if (!isOwner) return fail(403, "Akses ditolak");
+      const name = String(body.name || "").trim();
+      const email = validateEmail(body.email);
+      if (name.length < 2 || name.length > 80) return fail(400, "Nama wajib 2-80 karakter");
+      if (!email) return fail(400, "Format email tidak valid");
+      const username = body.username ? validateUsername(body.username) : "";
+      if (body.username && !username) return fail(400, "Format username tidak valid");
+      const phone = body.phone ? normalizePhone(body.phone) : "";
+      if (body.phone && !phone) return fail(400, "Format nomor HP tidak valid");
+      const branch = String(body.branch || "").trim().slice(0, 80);
+
+      return withLock(function () {
+        const rows = readRows(ss, "Users");
+        if (rows.some(function (u) { return String(u.email || "").toLowerCase() === email; })) {
+          return fail(409, "Email sudah terdaftar");
+        }
+        if (username && rows.some(function (u) { return String(u.username || "").toLowerCase() === username; })) {
+          return fail(409, "Username sudah digunakan");
+        }
+        const user = {
+          id: uniqueId("USR"),
+          name: name,
+          email: email,
+          username: username,
+          password_hash: "",
+          phone: phone || "",
+          address: "",
+          saved_addresses: "[]",
+          branch: branch,
+          status: "Aktif",
+          last_login: "",
+        };
+        rows.unshift(user);
+        writeAllRows(ss, "Users", rows);
+        appendAudit(ss, adminSess.email, "CREATE", "Users:" + user.id, "SUCCESS", email);
+        return ok({ item: sanitizeUser(user) });
+      });
+    }
+
+    if (endpoint.indexOf("/users/") === 0 && method === "PUT") {
+      if (!isOwner) return fail(403, "Akses ditolak");
+      const id = safeDecodeSegment(endpoint.slice("/users/".length));
+      if (!id) return fail(400, "ID user tidak valid");
+      return withLock(function () {
+        const rows = readRows(ss, "Users");
+        const idx = rows.findIndex(function (r) { return String(r.id) === id; });
+        if (idx < 0) return fail(404, "User tidak ditemukan");
+
+        if (body.name !== undefined) {
+          const name = String(body.name || "").trim();
+          if (name.length < 2 || name.length > 80) return fail(400, "Nama harus 2-80 karakter");
+          rows[idx].name = name;
+        }
+        if (body.username !== undefined) {
+          const rawU = String(body.username || "").trim();
+          if (rawU) {
+            const cleanU = validateUsername(rawU);
+            if (!cleanU) return fail(400, "Format username tidak valid");
+            if (rows.some(function (u, i) { return i !== idx && String(u.username || "").toLowerCase() === cleanU; })) {
+              return fail(409, "Username sudah digunakan");
+            }
+            rows[idx].username = cleanU;
+          } else {
+            rows[idx].username = "";
+          }
+        }
+        if (body.phone !== undefined) {
+          const rawP = String(body.phone || "").trim();
+          if (rawP) {
+            const p = normalizePhone(rawP);
+            if (!p) return fail(400, "Format nomor HP tidak valid");
+            rows[idx].phone = p;
+          } else {
+            rows[idx].phone = "";
+          }
+        }
+        if (body.address !== undefined) {
+          rows[idx].address = String(body.address || "").trim().slice(0, 300);
+        }
+        if (body.branch !== undefined) {
+          rows[idx].branch = String(body.branch || "").trim().slice(0, 80);
+        }
+        if (body.status !== undefined) {
+          const st = String(body.status || "").trim();
+          if (st !== "Aktif" && st !== "Blocked") return fail(400, "Status harus Aktif atau Blocked");
+          rows[idx].status = st;
+        }
+
+        writeAllRows(ss, "Users", rows);
+        appendAudit(ss, adminSess.email, "UPDATE", "Users:" + id, "SUCCESS", rows[idx].status);
+        return ok({ item: sanitizeUser(rows[idx]) });
+      });
+    }
+
+    /* ---- Admin Announcements & Vouchers (GET Owner & Staff; Write Owner Only) ---- */
+
+    if (endpoint === "/admin/announcements" && method === "GET") {
+      return ok({ items: readRows(ss, "Announcements").map(formatAnnouncementAdminOut) });
     }
 
     if (endpoint === "/announcements" && method === "POST") {
-      const rows = readRows(ss, "Announcements");
-      const item = Object.assign({
-        id: "ANN-" + String(Date.now()).slice(-6),
-        category: "info",
-        audience: "all",
-        target_emails: "",
-        voucher_code: "",
-        discount_type: "fixed",
-        discount_value: 0,
-        min_order: 0,
-        expires_at: "",
-        active: true,
-        created_at: new Date().toISOString(),
-        created_by: admin.email,
-      }, body);
-      item.voucher_code = String(item.voucher_code || "").trim().toUpperCase();
-      item.target_emails = String(item.target_emails || "").trim().toLowerCase();
-      rows.unshift(item);
-      writeAllRows(ss, "Announcements", rows);
-      appendAudit(ss, admin.email, "CREATE", "Announcements:" + item.id, "SUCCESS", item.title || "");
-      return jsonResponse({ item: item });
-    }
-    if (endpoint.indexOf("/announcements/") === 0) {
-      const id = decodeURIComponent(endpoint.slice("/announcements/".length));
-      const rows = readRows(ss, "Announcements");
-      const idx = rows.findIndex((r) => String(r.id) === id);
-      if (method === "PUT") {
-        if (idx < 0) return jsonResponse({ error: "Not found", code: 404 });
-        rows[idx] = Object.assign({}, rows[idx], body, { id: id });
-        rows[idx].voucher_code = String(rows[idx].voucher_code || "").trim().toUpperCase();
-        rows[idx].target_emails = String(rows[idx].target_emails || "").trim().toLowerCase();
+      if (!isOwner) return fail(403, "Akses ditolak");
+      const v = validateAnnouncementFields(body, null);
+      if (v.error) return fail(400, v.error);
+
+      return withLock(function () {
+        const rows = readRows(ss, "Announcements");
+        if (checkVoucherConflict(rows, v.value, null)) {
+          return fail(409, "Kode voucher sudah digunakan pada pengumuman aktif lain");
+        }
+        const item = Object.assign(
+          {
+            id: uniqueId("ANN"),
+            created_at: new Date().toISOString(),
+            created_by: adminSess.email,
+          },
+          v.value
+        );
+        rows.unshift(item);
         writeAllRows(ss, "Announcements", rows);
-        appendAudit(ss, admin.email, "UPDATE", "Announcements:" + id, "SUCCESS", rows[idx].title || "");
-        return jsonResponse({ item: rows[idx] });
+        appendAudit(ss, adminSess.email, "CREATE", "Announcements:" + item.id, "SUCCESS", item.title);
+        return ok({ item: formatAnnouncementAdminOut(item) });
+      });
+    }
+
+    if (endpoint.indexOf("/announcements/") === 0) {
+      if (!isOwner) return fail(403, "Akses ditolak");
+      const id = safeDecodeSegment(endpoint.slice("/announcements/".length));
+      if (!id) return fail(400, "ID pengumuman tidak valid");
+      if (method === "PUT") {
+        return withLock(function () {
+          const rows = readRows(ss, "Announcements");
+          const idx = rows.findIndex(function (r) { return String(r.id) === id; });
+          if (idx < 0) return fail(404, "Pengumuman tidak ditemukan");
+          const v = validateAnnouncementFields(body, rows[idx]);
+          if (v.error) return fail(400, v.error);
+          if (checkVoucherConflict(rows, v.value, id)) {
+            return fail(409, "Kode voucher sudah digunakan pada pengumuman aktif lain");
+          }
+          rows[idx] = Object.assign({}, rows[idx], v.value, { id: id });
+          writeAllRows(ss, "Announcements", rows);
+          appendAudit(ss, adminSess.email, "UPDATE", "Announcements:" + id, "SUCCESS", rows[idx].title);
+          return ok({ item: formatAnnouncementAdminOut(rows[idx]) });
+        });
       }
       if (method === "DELETE") {
-        writeAllRows(ss, "Announcements", rows.filter((r) => String(r.id) !== id));
-        appendAudit(ss, admin.email, "DELETE", "Announcements:" + id, "SUCCESS", id);
-        return jsonResponse({ ok: true });
+        return withLock(function () {
+          const rows = readRows(ss, "Announcements");
+          const idx = rows.findIndex(function (r) { return String(r.id) === id; });
+          if (idx < 0) return fail(404, "Pengumuman tidak ditemukan");
+          rows.splice(idx, 1);
+          writeAllRows(ss, "Announcements", rows);
+          appendAudit(ss, adminSess.email, "DELETE", "Announcements:" + id, "SUCCESS", id);
+          return ok({});
+        });
       }
     }
 
-    if (endpoint === "/reset" && method === "POST") {
-      if (body.confirm !== "RESET") return jsonResponse({ error: "Invalid confirm", code: 400 });
-      ["Products", "Transactions", "Schedules", "Users", "Announcements", "AuditLog"].forEach((s) => writeAllRows(ss, s, []));
-      appendAudit(ss, admin.email, "RESET", "AllSheets", "SUCCESS", "Hard reset data");
-      return jsonResponse({ ok: true });
+    /* ---- Admin Settings (GET Owner & Staff; PUT Owner Only) ---- */
+
+    if (endpoint === "/admin/settings" && method === "GET") {
+      return ok({ settings: readSettingsMap(ss) });
     }
 
-    return jsonResponse({ error: "Endpoint not found", code: 404 });
+    if (endpoint === "/settings" && method === "PUT") {
+      if (!isOwner) return fail(403, "Akses ditolak");
+      const keys = Object.keys(body);
+      if (keys.length === 0) return fail(400, "Tidak ada pengaturan yang diubah");
+      const validated = {};
+      for (let i = 0; i < keys.length; i++) {
+        const res = validateSettingUpdate(keys[i], body[keys[i]]);
+        if (res.error) return fail(400, res.error);
+        validated[keys[i]] = res.value;
+      }
+
+      return withLock(function () {
+        const map = readSettingsMap(ss);
+        Object.keys(validated).forEach(function (k) {
+          map[k] = validated[k];
+        });
+        writeAllRows(
+          ss,
+          "Settings",
+          Object.keys(map).map(function (k) {
+            return { key: k, value: map[k] };
+          })
+        );
+        appendAudit(ss, adminSess.email, "SETTINGS", "Settings", "SUCCESS", "Update: " + keys.join(", "));
+        return ok({ settings: map });
+      });
+    }
+
+    /* ---- Admin Audit Log (Owner Only) ---- */
+
+    if (endpoint === "/audit" && method === "GET") {
+      if (!isOwner) return fail(403, "Akses ditolak");
+      const rows = readRows(ss, "AuditLog").slice(0, MAX_AUDIT_ROWS).map(formatAuditOut);
+      return ok({ items: rows });
+    }
+
+    /* ---- Owner Backup (Owner Only) ---- */
+
+    if (endpoint === "/backup" && method === "GET") {
+      if (!isOwner) return fail(403, "Akses ditolak");
+      const dump = {};
+      Object.keys(SHEET_SCHEMAS).forEach(function (s) {
+        if (s === "AdminAuth") {
+          dump[s] = readRows(ss, s).map(sanitizeAdmin);
+        } else if (s === "Users") {
+          dump[s] = readRows(ss, s).map(sanitizeUser);
+        } else if (s === "Products") {
+          dump[s] = readRows(ss, s).map(formatProductOut);
+        } else if (s === "Schedules") {
+          dump[s] = readRows(ss, s).map(formatScheduleOut);
+        } else if (s === "Announcements") {
+          dump[s] = readRows(ss, s).map(formatAnnouncementAdminOut);
+        } else if (s === "Transactions") {
+          dump[s] = readRows(ss, s).map(formatTransactionOut);
+        } else if (s === "AuditLog") {
+          dump[s] = readRows(ss, s).map(formatAuditOut);
+        } else {
+          dump[s] = readRows(ss, s);
+        }
+      });
+      withLock(function () {
+        appendAudit(ss, adminSess.email, "BACKUP", "AllSheets", "SUCCESS", "Export backup 8 sheet");
+        return null;
+      });
+      return ok({ dump: dump, generated_at: new Date().toISOString() });
+    }
+
+    return fail(404, "Endpoint not found");
   } catch (err) {
-    return jsonResponse({ error: String(err), code: 500 });
+    logInternalError("doPost", err);
+    return fail(500, "Terjadi kesalahan pada server");
   }
 }
+

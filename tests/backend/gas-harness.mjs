@@ -1,0 +1,285 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const CODE_GS_PATH = path.resolve(__dirname, "../../scripts/google-apps-script/Code.gs");
+
+function signedBytes(buf) {
+  return Array.from(buf, (b) => (b > 127 ? b - 256 : b));
+}
+
+function fromSignedBytes(arr) {
+  return Buffer.from(arr.map((b) => (b < 0 ? b + 256 : b)));
+}
+
+function formatDateInTz(date, tz, pattern) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: tz === "Asia/Jakarta" ? "Asia/Jakarta" : "UTC",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+  const map = {};
+  for (const p of parts) map[p.type] = p.value;
+  return pattern
+    .replace("yyyy", map.year)
+    .replace("yy", map.year.slice(-2))
+    .replace("MM", map.month)
+    .replace("dd", map.day)
+    .replace("HH", map.hour === "24" ? "00" : map.hour)
+    .replace("mm", map.minute)
+    .replace("ss", map.second);
+}
+
+export function createGasEnv({ forceLockFail = false, throwOnRead = false } = {}) {
+  const sheets = new Map();
+  const rawWrittenCells = [];
+  const cacheStore = new Map();
+  const propsStore = new Map();
+  const consoleErrors = [];
+  let lockFailFlag = forceLockFail;
+  let throwOnReadFlag = throwOnRead;
+  let lockCount = 0;
+  let clockOffsetMs = 0;
+
+  function nowMs() {
+    return Date.now() + clockOffsetMs;
+  }
+
+  function createSheet(name) {
+    let grid = [];
+    const sheetObj = {
+      name,
+      appendRow(row) {
+        grid.push(row.slice());
+      },
+      clearContents() {
+        grid = [];
+      },
+      getDataRange() {
+        return {
+          getValues() {
+            if (throwOnReadFlag) {
+              throw new Error("Simulated internal spreadsheet failure: secret_sheet_id_123");
+            }
+            if (grid.length === 0) return [[""]];
+            return grid.map((r) => r.slice());
+          },
+        };
+      },
+      getRange(startRow, startCol, numRows, numCols) {
+        return {
+          setValues(matrix) {
+            for (let r = 0; r < numRows; r++) {
+              const targetRow = startRow - 1 + r;
+              while (grid.length <= targetRow) grid.push([]);
+              for (let c = 0; c < numCols; c++) {
+                const targetCol = startCol - 1 + c;
+                const val = matrix[r][c];
+                rawWrittenCells.push({ sheet: name, row: targetRow + 1, col: targetCol + 1, value: val });
+                // Mimic Google Sheets storing leading apostrophe as escaped text
+                grid[targetRow][targetCol] = typeof val === "string" && val.startsWith("'") ? val.slice(1) : val;
+              }
+            }
+          },
+        };
+      },
+      _getRawGrid() {
+        return grid;
+      },
+    };
+    sheets.set(name, sheetObj);
+    return sheetObj;
+  }
+
+  const SpreadsheetApp = {
+    getActiveSpreadsheet() {
+      return {
+        getSheetByName(name) {
+          return sheets.get(name) || null;
+        },
+        insertSheet(name) {
+          return createSheet(name);
+        },
+      };
+    },
+  };
+
+  const CacheService = {
+    getScriptCache() {
+      return {
+        put(key, value, ttlSec = 600) {
+          cacheStore.set(String(key), {
+            value: String(value),
+            ttlSec,
+            expiresAt: nowMs() + ttlSec * 1000,
+          });
+        },
+        get(key) {
+          const entry = cacheStore.get(String(key));
+          if (!entry) return null;
+          if (entry.expiresAt <= nowMs()) {
+            cacheStore.delete(String(key));
+            return null;
+          }
+          return entry.value;
+        },
+        remove(key) {
+          cacheStore.delete(String(key));
+        },
+      };
+    },
+  };
+
+  const LockService = {
+    getScriptLock() {
+      return {
+        tryLock(_timeoutMs) {
+          if (lockFailFlag) return false;
+          lockCount += 1;
+          return true;
+        },
+        releaseLock() {
+          if (lockCount > 0) lockCount -= 1;
+        },
+      };
+    },
+  };
+
+  const PropertiesService = {
+    getScriptProperties() {
+      return {
+        getProperty(key) {
+          return propsStore.has(key) ? propsStore.get(key) : null;
+        },
+        setProperty(key, val) {
+          propsStore.set(key, String(val));
+        },
+        deleteProperty(key) {
+          propsStore.delete(key);
+        },
+      };
+    },
+  };
+
+  const Utilities = {
+    DigestAlgorithm: { SHA_256: "SHA_256" },
+    Charset: { UTF_8: "UTF_8" },
+    computeDigest(_algo, input) {
+      const buf = crypto.createHash("sha256").update(String(input), "utf8").digest();
+      return signedBytes(buf);
+    },
+    computeHmacSha256Signature(data, secret) {
+      const buf = crypto.createHmac("sha256", String(secret)).update(String(data), "utf8").digest();
+      return signedBytes(buf);
+    },
+    base64Encode(input) {
+      const buf = Array.isArray(input) ? fromSignedBytes(input) : Buffer.from(String(input), "utf8");
+      return buf.toString("base64");
+    },
+    base64EncodeWebSafe(input) {
+      const buf = Array.isArray(input) ? fromSignedBytes(input) : Buffer.from(String(input), "utf8");
+      return buf.toString("base64url");
+    },
+    base64Decode(str) {
+      return signedBytes(Buffer.from(String(str), "base64"));
+    },
+    newBlob(bytes) {
+      return {
+        getDataAsString() {
+          return fromSignedBytes(bytes).toString("utf8");
+        },
+      };
+    },
+    getUuid() {
+      return crypto.randomUUID();
+    },
+    formatDate(date, tz, pattern) {
+      return formatDateInTz(date, tz, pattern);
+    },
+  };
+
+  const ContentService = {
+    MimeType: { JSON: "application/json" },
+    createTextOutput(text) {
+      let mime = "text/plain";
+      return {
+        setMimeType(m) {
+          mime = m;
+          return this;
+        },
+        getContent() {
+          return text;
+        },
+        getMimeType() {
+          return mime;
+        },
+      };
+    },
+  };
+
+  const sandbox = {
+    SpreadsheetApp,
+    CacheService,
+    LockService,
+    PropertiesService,
+    Utilities,
+    ContentService,
+    console: {
+      log: () => {},
+      warn: () => {},
+      error: (...args) => consoleErrors.push(args.join(" ")),
+    },
+    Date: class MockDate extends Date {
+      constructor(...args) {
+        if (args.length === 0) super(nowMs());
+        else super(...args);
+      }
+      static now() {
+        return nowMs();
+      }
+    },
+  };
+
+  const code = fs.readFileSync(CODE_GS_PATH, "utf8");
+  vm.createContext(sandbox);
+  vm.runInContext(code, sandbox, { filename: "Code.gs" });
+
+  function callApi(endpoint, method = "GET", body = {}, token = "") {
+    const out = sandbox.doPost({
+      postData: {
+        contents: JSON.stringify({ endpoint, method, token, body }),
+      },
+    });
+    return JSON.parse(out.getContent());
+  }
+
+  return {
+    sandbox,
+    callApi,
+    sheets,
+    rawWrittenCells,
+    cacheStore,
+    propsStore,
+    consoleErrors,
+    setLockFail(v) {
+      lockFailFlag = v;
+    },
+    setThrowOnRead(v) {
+      throwOnReadFlag = v;
+    },
+    getLockCount() {
+      return lockCount;
+    },
+    advanceClockMs(ms) {
+      clockOffsetMs += ms;
+    },
+  };
+}
