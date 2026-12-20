@@ -25,7 +25,7 @@ jobs:
         working-directory: app
     env:
       # Public Apps Script Web App URL (not a secret). Override via repository variable VITE_API_URL.
-      VITE_API_URL: ${{ vars.VITE_API_URL || 'https://script.google.com/macros/s/AKfycbwGMGC7AeHJ4wJCiknENoNW3SmXdMpHrJl2f0MKFARIXccekHgBrfZdAhV7zinK50muGw/exec' }}
+      VITE_API_URL: ${{ vars.VITE_API_URL || 'https://script.google.com/macros/s/AKfycbyplKWhIxU0HRsSHRMLo9fw2LJ1uL_xrM7soZ3v-bcninXhqKEtFAW7lxJkEvrrG6rfHg/exec' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
