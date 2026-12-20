@@ -189,7 +189,7 @@ export function MiniCalendar({
                   className="w-1.5 h-1.5 rounded-full mt-0.5"
                   style={{
                     backgroundColor: isSelected
-                      ? 'var(--color-sunflare)'
+                      ? 'var(--color-accent-secondary)'
                       : 'var(--color-text-accent)',
                   }}
                 />

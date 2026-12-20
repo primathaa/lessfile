@@ -120,8 +120,8 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
           aria-hidden="true"
           className="ax-tabular absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-bold flex items-center justify-center"
           style={{
-            backgroundColor: 'var(--color-sunflare)',
-            color: 'var(--color-on-sunflare)',
+            backgroundColor: 'var(--color-accent-secondary)',
+            color: 'var(--color-on-accent-secondary)',
           }}
         >
           {badgeCount > 99 ? '99+' : badgeCount}

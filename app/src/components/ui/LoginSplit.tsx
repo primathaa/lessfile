@@ -96,8 +96,8 @@ export function LoginSplit({
         <div
           className="ax-login-split-visual p-5 sm:p-8 flex flex-col justify-between overflow-hidden min-w-0"
           style={{
-            backgroundColor: 'var(--color-accent)',
-            color: 'var(--color-on-accent)',
+            backgroundColor: 'var(--color-accent-secondary)',
+            color: 'var(--color-on-accent-secondary)',
           }}
         >
           <div className="flex items-center gap-3">

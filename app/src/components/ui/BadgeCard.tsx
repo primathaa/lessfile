@@ -3,6 +3,7 @@ import React from 'react';
 export type BadgeTone =
   | 'neutral'
   | 'accent'
+  | 'secondary'
   | 'sunflare'
   | 'success'
   | 'warning'
@@ -21,6 +22,11 @@ const TONE_STYLES: Record<BadgeTone, React.CSSProperties> = {
   accent: {
     backgroundColor: 'var(--color-accent-muted)',
     color: 'var(--color-text-accent)',
+    border: '1px solid transparent',
+  },
+  secondary: {
+    backgroundColor: 'var(--color-accent-secondary-muted)',
+    color: 'var(--color-text-accent-secondary)',
     border: '1px solid transparent',
   },
   sunflare: {

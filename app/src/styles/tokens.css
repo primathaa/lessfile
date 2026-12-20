@@ -25,17 +25,29 @@
   --color-border-default: #d2dbd8;
   --color-border-subtle: #e3eae8;
 
-  /* Brand primary: Bloodwine */
-  --color-accent: #780115;
-  --color-accent-hover: #5e0110;
-  --color-accent-muted: #fcebec;
-  --color-on-accent: #ffffff;
-  --color-text-accent: #780115;
+  /* Brand primary: Iconic LessFille Golden Yellow */
+  --color-accent: #f5b301;
+  --color-accent-hover: #dfa100;
+  --color-accent-muted: #fff4d1;
+  --color-on-accent: #111112;
+  --color-text-accent: #8c5200;
 
-  /* Brand micro-accent: Sunflare */
-  --color-sunflare: #f7b638;
-  --color-sunflare-muted: #fff6e0;
-  --color-on-sunflare: #0a1317;
+  /* Brand companion: Bloodwine */
+  --color-accent-secondary: #8b0e22;
+  --color-accent-secondary-hover: #6e0a1a;
+  --color-accent-secondary-muted: #fcebec;
+  --color-on-accent-secondary: #ffffff;
+  --color-text-accent-secondary: #8b0e22;
+
+  /* Sunflare alias (Iconic Yellow highlight) */
+  --color-sunflare: #f5b301;
+  --color-sunflare-muted: #fff4d1;
+  --color-on-sunflare: #111112;
+
+  /* Hero charcoal-bloodwine scrim tokens */
+  --color-hero-surface: #180d10;
+  --color-hero-tint: #6e0a1a;
+  --color-on-hero: #ffffff;
 
   /* Semantic feedback */
   --color-success: #0d8626;
@@ -121,15 +133,29 @@
   --color-border-default: #32343a;
   --color-border-subtle: #26272c;
 
-  --color-accent: #a8122a;
-  --color-accent-hover: #c21833;
-  --color-accent-muted: #2d1116;
-  --color-on-accent: #ffffff;
-  --color-text-accent: #ff8fa0;
+  /* Brand primary: Iconic LessFille Golden Yellow (Dark) */
+  --color-accent: #f7bd1f;
+  --color-accent-hover: #ffca3a;
+  --color-accent-muted: #33270d;
+  --color-on-accent: #111112;
+  --color-text-accent: #f7bd1f;
 
-  --color-sunflare: #f7b638;
-  --color-sunflare-muted: #33270f;
-  --color-on-sunflare: #0a1317;
+  /* Brand companion: Bloodwine (Dark) */
+  --color-accent-secondary: #a8122a;
+  --color-accent-secondary-hover: #c21833;
+  --color-accent-secondary-muted: #2d1116;
+  --color-on-accent-secondary: #ffffff;
+  --color-text-accent-secondary: #ff8fa0;
+
+  /* Sunflare alias */
+  --color-sunflare: #f7bd1f;
+  --color-sunflare-muted: #33270d;
+  --color-on-sunflare: #111112;
+
+  /* Hero charcoal-bloodwine scrim tokens */
+  --color-hero-surface: #180d10;
+  --color-hero-tint: #7a0e20;
+  --color-on-hero: #ffffff;
 
   --color-success: #22c55e;
   --color-success-muted: #112a1a;

@@ -36,7 +36,10 @@ import { NotificationsDrawer } from './NotificationsDrawer';
 export interface StorefrontShellProps {
   children: React.ReactNode;
   activeCategoryKey?: string;
+  activeSection?: 'menu' | 'branches';
   onSelectCategory?: (key: string) => void;
+  onSelectMenu?: () => void;
+  onSelectBranches?: () => void;
   searchQuery?: string;
   onSearchChange?: (q: string) => void;
 }
@@ -44,7 +47,10 @@ export interface StorefrontShellProps {
 export function StorefrontShell({
   children,
   activeCategoryKey = 'all',
+  activeSection,
   onSelectCategory,
+  onSelectMenu,
+  onSelectBranches,
   searchQuery = '',
   onSearchChange,
 }: StorefrontShellProps) {
@@ -98,6 +104,13 @@ export function StorefrontShell({
   const isTrackRoute = location.pathname.startsWith('/lacak-pesanan');
   const isAccountRoute = location.pathname.startsWith('/akun');
 
+  const isBranchesActive =
+    isCatalogHome &&
+    (activeSection === 'branches' ||
+      (activeSection === undefined &&
+        (location.hash === '#cabang' || location.hash === '#branches')));
+  const isMenuActive = isCatalogHome && !isBranchesActive;
+
   const showFloatingCart = totalQty > 0 && !cartSheetOpen && !isCartRoute;
   const floatingCartPresence = usePresence(showFloatingCart, 175);
 
@@ -107,27 +120,35 @@ export function StorefrontShell({
 
   const logoSrc = `${import.meta.env.BASE_URL}img/lessfille-logo.jpg`;
 
-  const handleCategoryNav = (catKey: string) => {
+  const handleCategoryNav = (catKey: string, catTitle?: string) => {
     if (!isCatalogHome) {
-      navigate('/');
-      window.setTimeout(() => {
-        onSelectCategory?.(catKey);
-      }, 60);
+      const targetUrl =
+        catKey === 'all' ? '/' : `/?category=${encodeURIComponent(catTitle || catKey)}`;
+      navigate(targetUrl, { state: { scrollToCatalog: true } });
+    } else if (onSelectCategory) {
+      onSelectCategory(catKey);
     } else {
-      onSelectCategory?.(catKey);
-      const el = document.getElementById('catalog-section');
-      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const targetUrl =
+        catKey === 'all' ? '/' : `/?category=${encodeURIComponent(catTitle || catKey)}`;
+      navigate(targetUrl, { state: { scrollToCatalog: true } });
     }
   };
 
   const handleBranchesNav = () => {
     if (!isCatalogHome) {
-      navigate('/#branches');
-      window.setTimeout(() => {
-        document.getElementById('branches-section')?.scrollIntoView({ behavior: 'smooth' });
-      }, 100);
+      navigate('/#cabang');
+    } else if (onSelectBranches) {
+      onSelectBranches();
     } else {
+      navigate('/#cabang', { replace: true });
       document.getElementById('branches-section')?.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
+
+  const handleMenuNav = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (isCatalogHome && onSelectMenu) {
+      e.preventDefault();
+      onSelectMenu();
     }
   };
 
@@ -305,10 +326,12 @@ export function StorefrontShell({
 
               <button
                 type="button"
+                aria-current={isMenuActive && activeCategoryKey === 'all' ? 'true' : undefined}
+                data-active={isMenuActive && activeCategoryKey === 'all' ? 'true' : undefined}
                 onClick={() => handleCategoryNav('all')}
                 className="ax-pressable flex items-center justify-between gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold text-left cursor-pointer"
                 style={
-                  isCatalogHome && activeCategoryKey === 'all'
+                  isMenuActive && activeCategoryKey === 'all'
                     ? {
                         backgroundColor: 'var(--color-accent)',
                         color: 'var(--color-on-accent)',
@@ -323,12 +346,14 @@ export function StorefrontShell({
               </button>
 
               {categories.map((cat) => {
-                const active = isCatalogHome && activeCategoryKey === cat.key;
+                const active = isMenuActive && activeCategoryKey === cat.key;
                 return (
                   <button
                     key={cat.key}
                     type="button"
-                    onClick={() => handleCategoryNav(cat.key)}
+                    aria-current={active ? 'true' : undefined}
+                    data-active={active ? 'true' : undefined}
+                    onClick={() => handleCategoryNav(cat.key, cat.title)}
                     className="ax-pressable flex items-center justify-between gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold text-left cursor-pointer"
                     style={
                       active
@@ -349,6 +374,25 @@ export function StorefrontShell({
               })}
 
               <div className="my-2 border-t border-[var(--color-border-subtle)]" />
+
+              <button
+                type="button"
+                aria-current={isBranchesActive ? 'location' : undefined}
+                data-active={isBranchesActive ? 'true' : undefined}
+                onClick={handleBranchesNav}
+                className="ax-pressable flex items-center gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold text-left cursor-pointer bg-transparent border-0"
+                style={
+                  isBranchesActive
+                    ? {
+                        backgroundColor: 'var(--color-accent-muted)',
+                        color: 'var(--color-text-accent)',
+                      }
+                    : { color: 'var(--color-text-secondary)' }
+                }
+              >
+                <MapPin className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{t('nav.branches')}</span>
+              </button>
 
               <Link
                 to="/lacak-pesanan"
@@ -593,8 +637,8 @@ export function StorefrontShell({
                 count={totalQty}
                 className="ax-tabular min-w-[28px] h-[28px] px-1.5 rounded-full text-[12px] font-extrabold inline-flex items-center justify-center shrink-0"
                 style={{
-                  backgroundColor: 'var(--color-sunflare)',
-                  color: 'var(--color-on-sunflare)',
+                  backgroundColor: 'var(--color-accent-secondary)',
+                  color: 'var(--color-on-accent-secondary)',
                 }}
               >
                 {totalQty}
@@ -642,9 +686,12 @@ export function StorefrontShell({
         >
           <Link
             to="/"
+            onClick={handleMenuNav}
+            aria-current={isMenuActive ? 'page' : undefined}
+            data-active={isMenuActive ? 'true' : undefined}
             className="flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[44px] px-1 no-underline"
             style={{
-              color: isCatalogHome ? 'var(--color-text-accent)' : 'var(--color-text-secondary)',
+              color: isMenuActive ? 'var(--color-text-accent)' : 'var(--color-text-secondary)',
             }}
           >
             <UtensilsCrossed className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -656,8 +703,12 @@ export function StorefrontShell({
           <button
             type="button"
             onClick={handleBranchesNav}
+            aria-current={isBranchesActive ? 'location' : undefined}
+            data-active={isBranchesActive ? 'true' : undefined}
             className="flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[44px] px-1 cursor-pointer bg-transparent border-0"
-            style={{ color: 'var(--color-text-secondary)' }}
+            style={{
+              color: isBranchesActive ? 'var(--color-text-accent)' : 'var(--color-text-secondary)',
+            }}
           >
             <MapPin className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span className="text-[11px] font-semibold leading-tight truncate max-w-full">
@@ -692,8 +743,8 @@ export function StorefrontShell({
                   count={totalQty}
                   className="ax-tabular absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full text-[10px] font-extrabold flex items-center justify-center"
                   style={{
-                    backgroundColor: 'var(--color-sunflare)',
-                    color: 'var(--color-on-sunflare)',
+                    backgroundColor: 'var(--color-accent-secondary)',
+                    color: 'var(--color-on-accent-secondary)',
                   }}
                 >
                   {totalQty > 99 ? '99+' : totalQty}

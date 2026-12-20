@@ -70,8 +70,8 @@ export function SegmentedControl<T extends string>({
                 style={
                   active
                     ? {
-                        backgroundColor: 'var(--color-sunflare)',
-                        color: 'var(--color-on-sunflare)',
+                        backgroundColor: 'var(--color-accent-secondary)',
+                        color: 'var(--color-on-accent-secondary)',
                       }
                     : {
                         backgroundColor: 'var(--color-bg-surface)',
@@ -143,7 +143,7 @@ export function Pill({
           style={
             active
               ? {
-                  backgroundColor: 'rgba(255, 255, 255, 0.2)',
+                  backgroundColor: 'color-mix(in srgb, var(--color-on-accent) 14%, transparent)',
                   color: 'var(--color-on-accent)',
                 }
               : {

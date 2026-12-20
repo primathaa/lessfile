@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { LayoutGroup, motion } from 'motion/react';
 import {
   CheckCircle2,
@@ -239,7 +239,7 @@ function MenuGridCard({
 
         <div className="flex flex-col gap-1 min-w-0">
           <div className="flex items-center gap-1 flex-wrap">
-            {item.variant ? <Badge tone="accent">{tc(item.variant)}</Badge> : null}
+            {item.variant ? <Badge tone="secondary">{tc(item.variant)}</Badge> : null}
           </div>
           <h3
             className="text-[14px] sm:text-[15px] font-bold m-0 leading-snug break-words"
@@ -440,6 +440,9 @@ function DenseAddonRow({ item }: { item: CatalogMenuItem }) {
 
 export function HomePage() {
   const { t, tc } = useI18n();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const {
     categories,
     business,
@@ -449,12 +452,177 @@ export function HomePage() {
     settings,
   } = useStorefrontData();
 
-  const [activeCategory, setActiveCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const isBranchesHash = location.hash === '#cabang' || location.hash === '#branches';
+  const [activeSection, setActiveSection] = useState<'menu' | 'branches'>(
+    isBranchesHash ? 'branches' : 'menu',
+  );
+  const scrollLockRef = useRef<{ target: 'menu' | 'branches' | null; until: number }>({
+    target: null,
+    until: 0,
+  });
+  const pendingCatalogScrollRef = useRef<boolean>(false);
 
   if (typeof document !== 'undefined') {
     document.title = t('meta.homeTitle');
   }
+
+  const rawCategoryParam = searchParams.get('category')?.trim() ?? '';
+
+  const activeCategory = useMemo(() => {
+    if (!rawCategoryParam || rawCategoryParam.toLowerCase() === 'all') {
+      return 'all';
+    }
+    const lower = rawCategoryParam.toLowerCase();
+    const matched = categories.find(
+      (cat) => cat.key.toLowerCase() === lower || cat.title.toLowerCase() === lower,
+    );
+    if (matched) return matched.key;
+    // Preserve raw param until static catalog finishes loading so we never reset prematurely
+    return staticLoading ? rawCategoryParam : 'all';
+  }, [categories, rawCategoryParam, staticLoading]);
+
+  const scrollToElement = useCallback((elementId: string) => {
+    const el = document.getElementById(elementId);
+    if (!el) return false;
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return true;
+  }, []);
+
+  const handleSelectCategory = useCallback(
+    (catKey: string) => {
+      scrollLockRef.current = { target: 'menu', until: Date.now() + 850 };
+      setActiveSection('menu');
+
+      const matched = categories.find(
+        (c) => c.key === catKey || c.title.toLowerCase() === catKey.toLowerCase(),
+      );
+      const nextParams = new URLSearchParams(searchParams);
+      if (catKey === 'all' || !matched) {
+        nextParams.delete('category');
+      } else {
+        nextParams.set('category', matched.title);
+      }
+
+      if (window.location.hash === '#cabang' || window.location.hash === '#branches') {
+        const qs = nextParams.toString();
+        navigate(qs ? `/?${qs}` : '/', { replace: true });
+      } else {
+        setSearchParams(nextParams, { replace: true });
+      }
+
+      window.requestAnimationFrame(() => {
+        scrollToElement('catalog-section');
+      });
+    },
+    [categories, navigate, scrollToElement, searchParams, setSearchParams],
+  );
+
+  const handleSelectBranches = useCallback(() => {
+    scrollLockRef.current = { target: 'branches', until: Date.now() + 1000 };
+    setActiveSection('branches');
+    if (location.hash !== '#cabang') {
+      const qs = searchParams.toString();
+      navigate(qs ? `/?${qs}#cabang` : '/#cabang', { replace: true });
+    }
+    window.requestAnimationFrame(() => {
+      scrollToElement('branches-section');
+    });
+  }, [location.hash, navigate, scrollToElement, searchParams]);
+
+  const handleSelectMenu = useCallback(() => {
+    scrollLockRef.current = { target: 'menu', until: Date.now() + 850 };
+    setActiveSection('menu');
+    if (location.hash === '#cabang' || location.hash === '#branches') {
+      const qs = searchParams.toString();
+      navigate(qs ? `/?${qs}` : '/', { replace: true });
+    }
+    window.requestAnimationFrame(() => {
+      scrollToElement('catalog-section');
+    });
+  }, [location.hash, navigate, scrollToElement, searchParams]);
+
+  // Sync #cabang hash navigation (including from other routes like /lacak-pesanan -> /#cabang)
+  useEffect(() => {
+    if (location.hash === '#cabang' || location.hash === '#branches') {
+      scrollLockRef.current = { target: 'branches', until: Date.now() + 1000 };
+      setActiveSection('branches');
+      if (business && business.branches.length > 0) {
+        window.requestAnimationFrame(() => {
+          scrollToElement('branches-section');
+        });
+      }
+    }
+  }, [business, location.hash, scrollToElement]);
+
+  // Auto-scroll to catalog when arriving from another page via sidebar category link or ?category=...
+  useEffect(() => {
+    const navState = location.state as { scrollToCatalog?: boolean } | null;
+    if (navState?.scrollToCatalog || (rawCategoryParam && !isBranchesHash)) {
+      pendingCatalogScrollRef.current = true;
+    }
+  }, [isBranchesHash, location.state, rawCategoryParam]);
+
+  useEffect(() => {
+    if (!pendingCatalogScrollRef.current || staticLoading) return;
+    pendingCatalogScrollRef.current = false;
+    scrollLockRef.current = { target: 'menu', until: Date.now() + 850 };
+    setActiveSection('menu');
+    window.requestAnimationFrame(() => {
+      scrollToElement('catalog-section');
+    });
+  }, [rawCategoryParam, scrollToElement, staticLoading]);
+
+  // Scrollspy: keep Menu vs Cabang active state & URL #cabang hash synchronized while scrolling
+  useEffect(() => {
+    if (!business || business.branches.length === 0) return;
+    const branchesEl = document.getElementById('branches-section');
+    if (!branchesEl) return;
+
+    const syncUrlHash = (next: 'menu' | 'branches') => {
+      const basePath = `${window.location.pathname}${window.location.search}`;
+      if (next === 'branches') {
+        if (window.location.hash !== '#cabang') {
+          window.history.replaceState(window.history.state, '', `${basePath}#cabang`);
+        }
+      } else if (window.location.hash === '#cabang' || window.location.hash === '#branches') {
+        window.history.replaceState(window.history.state, '', basePath);
+      }
+    };
+
+    const evaluateScrollPosition = () => {
+      const lock = scrollLockRef.current;
+      if (lock.target && Date.now() < lock.until) {
+        return;
+      }
+      const rect = branchesEl.getBoundingClientRect();
+      const vh = window.innerHeight || 800;
+      const inBranchesBand = rect.top <= vh * 0.55 && rect.bottom >= vh * 0.15;
+      const next: 'menu' | 'branches' = inBranchesBand ? 'branches' : 'menu';
+      setActiveSection((prev) => (prev === next ? prev : next));
+      syncUrlHash(next);
+    };
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        () => {
+          evaluateScrollPosition();
+        },
+        {
+          rootMargin: '-15% 0px -35% 0px',
+          threshold: [0, 0.15, 0.35],
+        },
+      );
+      observer.observe(branchesEl);
+    }
+
+    window.addEventListener('scroll', evaluateScrollPosition, { passive: true });
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('scroll', evaluateScrollPosition);
+    };
+  }, [business]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -494,17 +662,20 @@ export function HomePage() {
   return (
     <StorefrontShell
       activeCategoryKey={activeCategory}
-      onSelectCategory={setActiveCategory}
+      activeSection={activeSection}
+      onSelectCategory={handleSelectCategory}
+      onSelectMenu={handleSelectMenu}
+      onSelectBranches={handleSelectBranches}
       searchQuery={searchQuery}
       onSearchChange={setSearchQuery}
     >
       <div className="flex flex-col gap-6">
-        {/* Hero Banner: Full-bleed food photo with smooth Astryx Bloodwine gradient scrim */}
+        {/* Hero Banner: Full-bleed food photo with dark charcoal-bloodwine scrim + Iconic Yellow primary CTA */}
         <section
           className="relative overflow-hidden rounded-[var(--radius-container)] min-h-[340px] sm:min-h-[360px] md:min-h-[296px] lg:min-h-[312px] flex items-start md:items-center"
           style={{
-            backgroundColor: 'var(--color-accent)',
-            color: 'var(--color-on-accent)',
+            backgroundColor: 'var(--color-hero-surface)',
+            color: 'var(--color-on-hero)',
             boxShadow: 'var(--shadow-medium)',
           }}
         >
@@ -530,13 +701,9 @@ export function HomePage() {
             </p>
             <div className="flex items-center gap-2.5 flex-wrap pt-1">
               <Button
-                variant="secondary"
+                variant="primary"
                 size="md"
-                onClick={() => {
-                  document
-                    .getElementById('catalog-section')
-                    ?.scrollIntoView({ behavior: 'smooth' });
-                }}
+                onClick={handleSelectMenu}
               >
                 {t('hero.ctaMenu')}
               </Button>
@@ -545,9 +712,9 @@ export function HomePage() {
                   variant="outline"
                   size="md"
                   style={{
-                    backgroundColor: 'color-mix(in srgb, var(--color-on-accent) 14%, transparent)',
-                    color: 'var(--color-on-accent)',
-                    borderColor: 'color-mix(in srgb, var(--color-on-accent) 36%, transparent)',
+                    backgroundColor: 'color-mix(in srgb, var(--color-on-hero) 14%, transparent)',
+                    color: 'var(--color-on-hero)',
+                    borderColor: 'color-mix(in srgb, var(--color-on-hero) 38%, transparent)',
                   }}
                 >
                   {t('hero.ctaTrack')}
@@ -584,7 +751,7 @@ export function HomePage() {
             categories={categories}
             activeCategory={activeCategory}
             totalItemsCount={totalItemsCount}
-            onSelectCategory={setActiveCategory}
+            onSelectCategory={handleSelectCategory}
           />
 
           {staticLoading ? (
@@ -612,7 +779,7 @@ export function HomePage() {
               actionLabel={t('menu.resetFilter')}
               onAction={() => {
                 setSearchQuery('');
-                setActiveCategory('all');
+                handleSelectCategory('all');
               }}
             />
           ) : (
@@ -801,7 +968,7 @@ export function HomePage() {
                 <Card key={br.number} className="flex flex-col justify-between gap-3">
                   <div className="flex flex-col gap-2">
                     <div className="flex items-center justify-between gap-2">
-                      <Badge tone="accent">{t('branches.branchLabel', { num: br.number })}</Badge>
+                      <Badge tone="secondary">{t('branches.branchLabel', { num: br.number })}</Badge>
                       <Store className="w-4 h-4" style={{ color: 'var(--color-text-secondary)' }} aria-hidden="true" />
                     </div>
                     <h3 className="text-[16px] font-bold m-0">{br.name}</h3>

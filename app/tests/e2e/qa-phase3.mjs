@@ -431,6 +431,67 @@ async function main() {
     await page.goto(`${baseUrl}/cart/index.html`, { waitUntil: 'networkidle' });
     assert.ok(page.url().endsWith('/lessfile/cart'), '[B-14] /cart/index.html -> /cart');
 
+    // Cross-route Desktop Sidebar Category Navigation (/lacak-pesanan -> LESSFILLE EKONOMIS)
+    await page.goto(`${baseUrl}/lacak-pesanan`, { waitUntil: 'networkidle' });
+    await page.locator('aside nav button', { hasText: 'LESSFILLE EKONOMIS' }).click();
+    await page.waitForSelector('#catalog-section');
+    assert.ok(
+      page.url().includes('category=LESSFILLE%20EKONOMIS'),
+      `Expected ?category=LESSFILLE%20EKONOMIS in URL, got ${page.url()}`,
+    );
+    const activeEkonomisSidebar = await page
+      .locator('aside nav button', { hasText: 'LESSFILLE EKONOMIS' })
+      .getAttribute('data-active');
+    assert.equal(activeEkonomisSidebar, 'true', 'LESSFILLE EKONOMIS sidebar item must be active');
+    const activeEkonomisPill = await page
+      .locator('.ax-pill-rail button[aria-pressed]', { hasText: 'LESSFILLE EKONOMIS' })
+      .getAttribute('aria-pressed');
+    assert.equal(activeEkonomisPill, 'true', 'LESSFILLE EKONOMIS pill must be pressed');
+
+    // Desktop & Mobile Cabang active state + #cabang hash sync + scrollspy return to Menu
+    await page.goto(`${baseUrl}/lacak-pesanan`, { waitUntil: 'networkidle' });
+    await page.locator('aside nav button', { hasText: 'Cabang' }).click();
+    await page.waitForSelector('#branches-section');
+    assert.ok(page.url().endsWith('#cabang'), `Expected #cabang hash, got ${page.url()}`);
+    assert.equal(
+      await page.locator('aside nav button', { hasText: 'Cabang' }).getAttribute('data-active'),
+      'true',
+      'Desktop Cabang nav must be active',
+    );
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+    const mobileNav = page.locator('nav[aria-label="Mobile Navigation"]');
+    assert.equal(
+      await mobileNav.locator('a', { hasText: 'Menu' }).getAttribute('data-active'),
+      'true',
+      'Mobile Menu nav must be active at top',
+    );
+    await mobileNav.locator('button', { hasText: 'Cabang' }).click();
+    await page.waitForTimeout(120);
+    assert.ok(page.url().endsWith('#cabang'), `Mobile Cabang click must set #cabang, got ${page.url()}`);
+    assert.equal(
+      await mobileNav.locator('button', { hasText: 'Cabang' }).getAttribute('data-active'),
+      'true',
+      'Mobile Cabang nav must be active after clicking Cabang',
+    );
+    assert.equal(
+      await mobileNav.locator('a', { hasText: 'Menu' }).getAttribute('data-active'),
+      null,
+      'Mobile Menu nav must not stay active when Cabang is active',
+    );
+    // Wait for programmatic scroll lock to release, scroll back up to top -> Menu active again
+    await page.waitForTimeout(1100);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(200);
+    assert.equal(
+      await mobileNav.locator('a', { hasText: 'Menu' }).getAttribute('data-active'),
+      'true',
+      'Scrollspy must return active state to Menu when scrolling back up',
+    );
+    assert.ok(!page.url().endsWith('#cabang'), 'Scrollspy must clear #cabang hash at top');
+    await page.setViewportSize({ width: 1280, height: 800 });
+
     // B-05, B-07: Add item #0048 (stock 1) + #0047 (26K), test voucher sync across Inspector/Drawer/Sheet/Cart
     await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
     const burgerCards = page.locator('#catalog-section article');
