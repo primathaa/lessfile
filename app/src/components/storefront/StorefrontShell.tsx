@@ -117,9 +117,8 @@ export function StorefrontShell({
 
       {/* Mobile & Sub-1024 Header (D-03: brand >=96px at 320px + max 2 right icon controls + row 2 search) */}
       <header
-        className="lg:hidden sticky top-0 z-40"
+        className="lg:hidden sticky top-0 z-40 ax-frosted-surface backdrop-blur-md"
         style={{
-          backgroundColor: 'var(--color-bg-surface)',
           borderBottom: '1px solid var(--color-border-subtle)',
           boxShadow: 'var(--shadow-low)',
         }}
@@ -369,9 +368,8 @@ export function StorefrontShell({
         <div className="flex flex-col min-w-0">
           {/* Desktop Top Bar (>= 1024px) */}
           <div
-            className="hidden lg:flex items-center justify-between gap-3 sticky top-0 z-30 h-[64px] px-6"
+            className="hidden lg:flex items-center justify-between gap-3 sticky top-0 z-30 h-[64px] px-6 ax-frosted-surface backdrop-blur-md"
             style={{
-              backgroundColor: 'var(--color-bg-surface)',
               borderBottom: '1px solid var(--color-border-subtle)',
             }}
           >
@@ -504,16 +502,16 @@ export function StorefrontShell({
           <button
             type="button"
             onClick={() => setCartSheetOpen(true)}
-            className="w-full min-h-[52px] px-4 py-2.5 rounded-[var(--radius-container)] flex items-center justify-between gap-3 cursor-pointer"
+            className="w-full min-h-[52px] px-3.5 py-2 rounded-[var(--radius-container)] flex items-center justify-between gap-3 cursor-pointer ax-frosted-surface backdrop-blur-md"
             style={{
-              backgroundColor: 'var(--color-accent)',
-              color: 'var(--color-on-accent)',
+              color: 'var(--color-text-primary)',
+              border: '1px solid var(--color-border-subtle)',
               boxShadow: 'var(--shadow-high)',
             }}
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <span
-                className="ax-tabular min-w-[26px] h-[26px] px-1.5 rounded-full text-[12px] font-extrabold inline-flex items-center justify-center shrink-0"
+                className="ax-tabular min-w-[28px] h-[28px] px-1.5 rounded-full text-[12px] font-extrabold inline-flex items-center justify-center shrink-0"
                 style={{
                   backgroundColor: 'var(--color-sunflare)',
                   color: 'var(--color-on-sunflare)',
@@ -522,15 +520,27 @@ export function StorefrontShell({
                 {totalQty}
               </span>
               <div className="text-left min-w-0">
-                <div className="text-[12px] font-semibold truncate opacity-95">
+                <div
+                  className="text-[12px] font-semibold truncate"
+                  style={{ color: 'var(--color-text-primary)' }}
+                >
                   {t('floatingCart.items', { count: totalQty })}
                 </div>
-                <div className="ax-tabular text-[14px] font-extrabold truncate">
+                <div
+                  className="ax-tabular text-[14px] font-extrabold truncate"
+                  style={{ color: 'var(--color-text-primary)' }}
+                >
                   {formatIdr(finalTotal)}
                 </div>
               </div>
             </div>
-            <span className="text-[13px] font-bold whitespace-nowrap shrink-0">
+            <span
+              className="px-3 py-1.5 rounded-[var(--radius-element)] text-[12px] font-bold whitespace-nowrap shrink-0"
+              style={{
+                backgroundColor: 'var(--color-accent)',
+                color: 'var(--color-on-accent)',
+              }}
+            >
               {t('floatingCart.viewCart')} →
             </span>
           </button>
@@ -540,10 +550,9 @@ export function StorefrontShell({
       {/* Mobile 5-Item Bottom Navigation Bar (< 1024px, height >= 56px, 1-line labels, D-05) */}
       <nav
         aria-label="Mobile Navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 ax-frosted-surface backdrop-blur-md"
         style={{
-          backgroundColor: 'var(--color-bg-surface)',
-          borderTop: '1px solid var(--color-border-default)',
+          borderTop: '1px solid var(--color-border-subtle)',
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         }}
       >

@@ -100,7 +100,9 @@
     "itemCount": "{count} items",
     "outOfStock": "Out of Stock",
     "stockLeft": "{count} left",
-    "denseSectionHint": "Side dishes & extra dipping sauces"
+    "denseSectionHint": "Side dishes & extra dipping sauces",
+    "scrollCategoriesLeft": "Scroll categories left",
+    "scrollCategoriesRight": "Scroll categories right"
   },
   "business": {
     "sectionEyebrow": "About the Brand",

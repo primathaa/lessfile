@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Instagram,
   Mail,
@@ -30,7 +32,126 @@ import {
   menuImageSrc,
 } from '@/lib/format-helpers';
 import { useI18n } from '@/lib/i18n';
-import { useStorefrontData, type CatalogMenuItem } from '@/lib/storefront-data';
+import { useStorefrontData, type CatalogCategory, type CatalogMenuItem } from '@/lib/storefront-data';
+
+function CategoryPillBar({
+  categories,
+  activeCategory,
+  totalItemsCount,
+  onSelectCategory,
+}: {
+  categories: CatalogCategory[];
+  activeCategory: string;
+  totalItemsCount: number;
+  onSelectCategory: (key: string) => void;
+}) {
+  const { t, tc, locale } = useI18n();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const syncScrollBounds = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const maxScrollLeft = el.scrollWidth - el.clientWidth;
+    setCanScrollLeft(el.scrollLeft > 2);
+    setCanScrollRight(maxScrollLeft - el.scrollLeft > 2);
+  }, []);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    syncScrollBounds();
+    const rafId = window.requestAnimationFrame(syncScrollBounds);
+
+    const onScroll = () => syncScrollBounds();
+    el.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(syncScrollBounds);
+      resizeObserver.observe(el);
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      el.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      resizeObserver?.disconnect();
+    };
+  }, [categories.length, locale, syncScrollBounds]);
+
+  const scrollByDelta = (delta: number) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  return (
+    <div className="ax-pill-rail relative min-w-0">
+      <div
+        ref={scrollRef}
+        className="ax-no-scrollbar flex items-center gap-2 overflow-x-auto py-0.5 scroll-smooth"
+      >
+        <Pill
+          active={activeCategory === 'all'}
+          count={totalItemsCount}
+          onClick={() => onSelectCategory('all')}
+        >
+          {t('menu.allCategories')}
+        </Pill>
+        {categories.map((cat) => (
+          <Pill
+            key={cat.key}
+            active={activeCategory === cat.key}
+            count={cat.items.length}
+            onClick={() => onSelectCategory(cat.key)}
+          >
+            {tc(cat.title)}
+          </Pill>
+        ))}
+      </div>
+
+      {/* Left edge fade & compact desktop scroll arrow */}
+      <div
+        aria-hidden="true"
+        className={`ax-pill-fade-left pointer-events-none absolute inset-y-0 left-0 w-12 transition-opacity duration-[var(--duration-fast)] ${
+          canScrollLeft ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+      {canScrollLeft ? (
+        <button
+          type="button"
+          aria-label={t('menu.scrollCategoriesLeft')}
+          onClick={() => scrollByDelta(-240)}
+          className="ax-pill-scroll-btn absolute left-1 top-1/2 -translate-y-1/2 z-10"
+        >
+          <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+        </button>
+      ) : null}
+
+      {/* Right edge fade & compact desktop scroll arrow */}
+      <div
+        aria-hidden="true"
+        className={`ax-pill-fade-right pointer-events-none absolute inset-y-0 right-0 w-12 transition-opacity duration-[var(--duration-fast)] ${
+          canScrollRight ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+      {canScrollRight ? (
+        <button
+          type="button"
+          aria-label={t('menu.scrollCategoriesRight')}
+          onClick={() => scrollByDelta(240)}
+          className="ax-pill-scroll-btn absolute right-1 top-1/2 -translate-y-1/2 z-10"
+        >
+          <ChevronRight className="w-4 h-4" aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
+  );
+}
 
 function MenuGridCard({
   item,
@@ -371,63 +492,60 @@ export function HomePage() {
       onSearchChange={setSearchQuery}
     >
       <div className="flex flex-col gap-6">
-        {/* Hero Banner */}
+        {/* Hero Banner: Full-bleed food photo with smooth Astryx Bloodwine gradient scrim */}
         <section
-          className="relative overflow-hidden rounded-[var(--radius-container)]"
+          className="relative overflow-hidden rounded-[var(--radius-container)] min-h-[340px] sm:min-h-[360px] md:min-h-[296px] lg:min-h-[312px] flex items-start md:items-center"
           style={{
             backgroundColor: 'var(--color-accent)',
             color: 'var(--color-on-accent)',
             boxShadow: 'var(--shadow-medium)',
           }}
         >
-          <div className="grid grid-cols-1 md:grid-cols-12 items-center">
-            <div className="md:col-span-7 p-5 sm:p-7 flex flex-col gap-3 z-10 min-w-0">
-              <div>
-                <Badge tone="sunflare">{t('hero.eyebrow')}</Badge>
-              </div>
-              <h1 className="text-[22px] sm:text-[29px] font-extrabold m-0 leading-tight">
-                {t('hero.title')}
-              </h1>
-              <p className="text-[13px] sm:text-[14px] m-0 opacity-90 leading-relaxed max-w-xl">
-                {t('hero.subtitle')}
-              </p>
-              <div className="flex items-center gap-2.5 flex-wrap pt-1">
+          <img
+            src={heroSrc}
+            alt={t('hero.imageAlt')}
+            width={1280}
+            height={720}
+            fetchPriority="high"
+            className="ax-hero-img absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
+          />
+          <div className="ax-hero-scrim absolute inset-0 pointer-events-none" aria-hidden="true" />
+
+          <div className="relative z-10 w-full md:max-w-[58%] lg:max-w-[56%] p-5 pb-40 sm:p-7 sm:pb-44 md:p-7 lg:p-8 flex flex-col gap-3 min-w-0">
+            <div>
+              <Badge tone="sunflare">{t('hero.eyebrow')}</Badge>
+            </div>
+            <h1 className="text-[22px] sm:text-[29px] font-extrabold m-0 leading-tight">
+              {t('hero.title')}
+            </h1>
+            <p className="text-[13px] sm:text-[14px] m-0 opacity-95 leading-relaxed max-w-xl">
+              {t('hero.subtitle')}
+            </p>
+            <div className="flex items-center gap-2.5 flex-wrap pt-1">
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => {
+                  document
+                    .getElementById('catalog-section')
+                    ?.scrollIntoView({ behavior: 'smooth' });
+                }}
+              >
+                {t('hero.ctaMenu')}
+              </Button>
+              <Link to="/lacak-pesanan" className="no-underline">
                 <Button
-                  variant="secondary"
+                  variant="outline"
                   size="md"
-                  onClick={() => {
-                    document
-                      .getElementById('catalog-section')
-                      ?.scrollIntoView({ behavior: 'smooth' });
+                  style={{
+                    backgroundColor: 'color-mix(in srgb, var(--color-on-accent) 14%, transparent)',
+                    color: 'var(--color-on-accent)',
+                    borderColor: 'color-mix(in srgb, var(--color-on-accent) 36%, transparent)',
                   }}
                 >
-                  {t('hero.ctaMenu')}
+                  {t('hero.ctaTrack')}
                 </Button>
-                <Link to="/lacak-pesanan" className="no-underline">
-                  <Button
-                    variant="outline"
-                    size="md"
-                    style={{
-                      backgroundColor: 'rgba(255,255,255,0.12)',
-                      color: '#ffffff',
-                      borderColor: 'rgba(255,255,255,0.32)',
-                    }}
-                  >
-                    {t('hero.ctaTrack')}
-                  </Button>
-                </Link>
-              </div>
-            </div>
-
-            <div className="md:col-span-5 h-[190px] sm:h-[240px] md:h-full min-h-[200px] overflow-hidden">
-              <img
-                src={heroSrc}
-                alt={t('hero.imageAlt')}
-                width={1280}
-                height={720}
-                fetchPriority="high"
-                className="w-full h-full object-cover"
-              />
+              </Link>
             </div>
           </div>
         </section>
@@ -455,25 +573,12 @@ export function HomePage() {
           </div>
 
           {/* Horizontal Category Filter Pills */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1">
-            <Pill
-              active={activeCategory === 'all'}
-              count={totalItemsCount}
-              onClick={() => setActiveCategory('all')}
-            >
-              {t('menu.allCategories')}
-            </Pill>
-            {categories.map((cat) => (
-              <Pill
-                key={cat.key}
-                active={activeCategory === cat.key}
-                count={cat.items.length}
-                onClick={() => setActiveCategory(cat.key)}
-              >
-                {tc(cat.title)}
-              </Pill>
-            ))}
-          </div>
+          <CategoryPillBar
+            categories={categories}
+            activeCategory={activeCategory}
+            totalItemsCount={totalItemsCount}
+            onSelectCategory={setActiveCategory}
+          />
 
           {staticLoading ? (
             <div className="ax-catalog-grid">

@@ -100,7 +100,9 @@
     "itemCount": "{count} menu",
     "outOfStock": "Stok Habis",
     "stockLeft": "Sisa {count}",
-    "denseSectionHint": "Tambahan lauk & saus pendamping"
+    "denseSectionHint": "Tambahan lauk & saus pendamping",
+    "scrollCategoriesLeft": "Geser kategori ke kiri",
+    "scrollCategoriesRight": "Geser kategori ke kanan"
   },
   "business": {
     "sectionEyebrow": "Profil Usaha",

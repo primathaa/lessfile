@@ -247,6 +247,115 @@ body {
   animation: ax-pulse 1.5s ease-in-out infinite;
 }
 
+/* Storefront Category Pill Rail: scrollbar-free horizontal scroll + body-matched edge fades + desktop arrows */
+.ax-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.ax-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.ax-pill-fade-left {
+  background: linear-gradient(
+    90deg,
+    var(--color-bg-body) 0%,
+    color-mix(in srgb, var(--color-bg-body) 84%, transparent) 42%,
+    transparent 100%
+  );
+}
+
+.ax-pill-fade-right {
+  background: linear-gradient(
+    270deg,
+    var(--color-bg-body) 0%,
+    color-mix(in srgb, var(--color-bg-body) 84%, transparent) 42%,
+    transparent 100%
+  );
+}
+
+.ax-pill-scroll-btn {
+  display: none;
+}
+
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+  .ax-pill-scroll-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-full);
+    background-color: var(--color-bg-surface);
+    color: var(--color-text-primary);
+    border: 1px solid var(--color-border-default);
+    box-shadow: var(--shadow-medium);
+    opacity: 0;
+    pointer-events: none;
+    cursor: pointer;
+    transition:
+      opacity var(--duration-fast) var(--ease-standard),
+      background-color var(--duration-fast) var(--ease-standard),
+      transform var(--duration-fast) var(--ease-standard);
+  }
+
+  .ax-pill-rail:hover .ax-pill-scroll-btn,
+  .ax-pill-rail:focus-within .ax-pill-scroll-btn {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .ax-pill-scroll-btn:hover {
+    background-color: var(--color-bg-muted);
+  }
+
+  .ax-pill-scroll-btn:active {
+    transform: scale(0.96);
+  }
+}
+
+/* Storefront Full-Bleed Hero Banner & Astryx Bloodwine Gradient Scrim */
+.ax-hero-img {
+  object-position: 80% 62%;
+}
+
+.ax-hero-scrim {
+  background: linear-gradient(
+    180deg,
+    var(--color-accent) 0%,
+    color-mix(in srgb, var(--color-accent) 95%, transparent) 48%,
+    color-mix(in srgb, var(--color-accent) 76%, transparent) 66%,
+    color-mix(in srgb, var(--color-accent) 22%, transparent) 84%,
+    transparent 100%
+  );
+}
+
+@media (min-width: 768px) {
+  .ax-hero-img {
+    object-position: 78% 54%;
+  }
+
+  .ax-hero-scrim {
+    background: linear-gradient(
+      90deg,
+      var(--color-accent) 0%,
+      color-mix(in srgb, var(--color-accent) 96%, transparent) 38%,
+      color-mix(in srgb, var(--color-accent) 78%, transparent) 54%,
+      color-mix(in srgb, var(--color-accent) 24%, transparent) 70%,
+      transparent 84%
+    );
+  }
+}
+
+/* Subtle Frosted Surface ONLY for floating/sticky storefront chrome */
+.ax-frosted-surface {
+  background-color: var(--color-bg-surface);
+  background-color: color-mix(in srgb, var(--color-bg-surface) 82%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
