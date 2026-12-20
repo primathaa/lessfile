@@ -85,6 +85,7 @@ export function ResponsiveTable<T>({
             {rows.map((row) => (
               <tr
                 key={getRowKey(row)}
+                className="ax-table-row"
                 style={{ borderBottom: '1px solid var(--color-border-subtle)' }}
               >
                 {columns.map((col) => (

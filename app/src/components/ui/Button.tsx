@@ -72,10 +72,10 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
       type={type}
       disabled={isDisabled}
       aria-busy={loading || undefined}
-      className={`inline-flex items-center justify-center font-semibold rounded-[var(--radius-element)] select-none transition-[opacity,transform,background-color] duration-[var(--duration-fast)] ease-[var(--ease-standard)] ${
+      className={`ax-pressable inline-flex items-center justify-center font-semibold rounded-[var(--radius-element)] select-none ${
         SIZE_CLASSES[size]
       } ${fullWidth ? 'w-full' : ''} ${
-        isDisabled ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer hover:opacity-92 active:scale-[0.99]'
+        isDisabled ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer hover:opacity-92'
       } ${className}`}
       style={{
         ...VARIANT_STYLES[variant],
@@ -105,7 +105,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
       ref={ref}
       type={type}
       disabled={disabled}
-      className={`relative inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-[40px] md:min-h-[40px] rounded-[var(--radius-element)] transition-opacity duration-[var(--duration-fast)] ease-[var(--ease-standard)] ${
+      className={`ax-pressable relative inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-[40px] md:min-h-[40px] rounded-[var(--radius-element)] ${
         disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:opacity-90'
       } ${className}`}
       style={{

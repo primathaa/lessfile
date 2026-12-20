@@ -60,6 +60,29 @@ describe('Astryx unified tokens, WCAG 2.2 AA contrast & reduced motion (E-01, E-
     expect(baseCss).toContain('prefers-reduced-motion: reduce');
   });
 
+  it('defines official Astryx Motion duration/easing tokens and fine+coarse reduced-motion rules', () => {
+    const light = extractCssVarsBlock(tokensCss, ':root');
+    expect(light['--duration-fast-min']).toBe('130ms');
+    expect(light['--duration-fast']).toBe('175ms');
+    expect(light['--duration-fast-max']).toBe('230ms');
+    expect(light['--duration-medium-min']).toBe('310ms');
+    expect(light['--duration-medium']).toBe('410ms');
+    expect(light['--duration-medium-max']).toBe('550ms');
+    expect(light['--duration-slow-min']).toBe('730ms');
+    expect(light['--duration-slow']).toBe('975ms');
+    expect(light['--duration-slow-max']).toBe('1300ms');
+    expect(light['--duration-exit']).toBe('175ms');
+
+    expect(light['--ease-standard']).toBe('cubic-bezier(0.24, 1, 0.4, 1)');
+    expect(light['--ease-entrance']).toBe('cubic-bezier(0.24, 1, 0.4, 1)');
+    expect(light['--ease-move']).toBe('cubic-bezier(0.24, 1, 0.4, 1)');
+    expect(light['--ease-exit']).toBe('cubic-bezier(0.3, 0, 0.6, 0.6)');
+
+    expect(baseCss).toContain('@media (prefers-reduced-motion: reduce)');
+    expect(baseCss).toContain('@media (prefers-reduced-motion: reduce) and (pointer: coarse)');
+    expect(baseCss).toContain('opacity 200ms linear');
+  });
+
   it('meets WCAG 2.2 AA contrast (>= 4.5:1 normal text, >= 3:1 semantic badges) in both Light and Dark themes', () => {
     const light = extractCssVarsBlock(tokensCss, ':root');
     const dark = extractCssVarsBlock(tokensCss, "[data-astryx-colors='Dark']");

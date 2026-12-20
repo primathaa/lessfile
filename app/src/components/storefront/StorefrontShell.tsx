@@ -20,6 +20,7 @@ import { useCartStore } from '@/lib/cart-store';
 import { formatIdr } from '@/lib/format';
 import { useI18n, type Locale } from '@/lib/i18n';
 import { useStorefrontData } from '@/lib/storefront-data';
+import { usePresence } from '@/lib/use-presence';
 import { CartPanelContent } from './CartPanelContent';
 import { NotificationsDrawer } from './NotificationsDrawer';
 
@@ -61,6 +62,9 @@ export function StorefrontShell({
   const isCartRoute = location.pathname.startsWith('/cart');
   const isTrackRoute = location.pathname.startsWith('/lacak-pesanan');
   const isAccountRoute = location.pathname.startsWith('/akun');
+
+  const showFloatingCart = totalQty > 0 && !cartSheetOpen && !isCartRoute;
+  const floatingCartPresence = usePresence(showFloatingCart, 175);
 
   const evaluated = evaluateVoucher(announcements, Boolean(memberToken));
   const discountIdr = evaluated && !evaluated.errorReason ? evaluated.discountIdr : 0;
@@ -245,7 +249,7 @@ export function StorefrontShell({
               <button
                 type="button"
                 onClick={() => handleCategoryNav('all')}
-                className="flex items-center justify-between gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold text-left cursor-pointer transition-colors duration-[var(--duration-fast)]"
+                className="ax-pressable flex items-center justify-between gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold text-left cursor-pointer"
                 style={
                   isCatalogHome && activeCategoryKey === 'all'
                     ? {
@@ -268,7 +272,7 @@ export function StorefrontShell({
                     key={cat.key}
                     type="button"
                     onClick={() => handleCategoryNav(cat.key)}
-                    className="flex items-center justify-between gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold text-left cursor-pointer transition-colors duration-[var(--duration-fast)]"
+                    className="ax-pressable flex items-center justify-between gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold text-left cursor-pointer"
                     style={
                       active
                         ? {
@@ -492,17 +496,20 @@ export function StorefrontShell({
       </div>
 
       {/* Mobile Floating Cart Bar (< 1024px, >= 8px above bottom nav, hidden when sheet open or on /cart, D-05) */}
-      {totalQty > 0 && !cartSheetOpen && !isCartRoute ? (
+      {floatingCartPresence.mounted ? (
         <div
-          className="lg:hidden fixed left-3 right-3 z-40"
+          data-state={floatingCartPresence.state}
+          aria-hidden={!showFloatingCart || undefined}
+          className="ax-floating-cart lg:hidden fixed left-3 right-3 z-40"
           style={{
             bottom: 'calc(var(--bottom-nav-h) + 10px + env(safe-area-inset-bottom, 0px))',
           }}
         >
           <button
             type="button"
+            tabIndex={showFloatingCart ? 0 : -1}
             onClick={() => setCartSheetOpen(true)}
-            className="w-full min-h-[52px] px-3.5 py-2 rounded-[var(--radius-container)] flex items-center justify-between gap-3 cursor-pointer ax-frosted-surface backdrop-blur-md"
+            className="ax-pressable w-full min-h-[52px] px-3.5 py-2 rounded-[var(--radius-container)] flex items-center justify-between gap-3 cursor-pointer ax-frosted-surface backdrop-blur-md"
             style={{
               color: 'var(--color-text-primary)',
               border: '1px solid var(--color-border-subtle)',

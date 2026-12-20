@@ -236,7 +236,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 key={item.to}
                 to={item.to}
                 onClick={onNavigate}
-                className="flex items-center justify-between gap-2 min-h-[44px] md:min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold no-underline transition-colors duration-[var(--duration-fast)]"
+                className="ax-pressable flex items-center justify-between gap-2 min-h-[44px] md:min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold no-underline"
                 style={
                   active
                     ? {

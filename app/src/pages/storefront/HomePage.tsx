@@ -126,7 +126,7 @@ function CategoryPillBar({
           type="button"
           aria-label={t('menu.scrollCategoriesLeft')}
           onClick={() => scrollByDelta(-240)}
-          className="ax-pill-scroll-btn absolute left-1 top-1/2 -translate-y-1/2 z-10"
+          className="ax-pill-scroll-btn absolute left-1 inset-y-0 my-auto z-10"
         >
           <ChevronLeft className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -144,7 +144,7 @@ function CategoryPillBar({
           type="button"
           aria-label={t('menu.scrollCategoriesRight')}
           onClick={() => scrollByDelta(240)}
-          className="ax-pill-scroll-btn absolute right-1 top-1/2 -translate-y-1/2 z-10"
+          className="ax-pill-scroll-btn absolute right-1 inset-y-0 my-auto z-10"
         >
           <ChevronRight className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -258,7 +258,7 @@ function MenuGridCard({
             aria-pressed={wantUpgrade}
             disabled={isOutOfStock}
             onClick={() => setWantUpgrade((prev) => !prev)}
-            className="w-full min-h-[40px] px-2.5 py-1.5 rounded-[var(--radius-element)] flex items-center justify-between gap-1.5 text-[11px] sm:text-[12px] font-semibold text-left cursor-pointer disabled:opacity-50"
+            className="ax-pressable w-full min-h-[40px] px-2.5 py-1.5 rounded-[var(--radius-element)] flex items-center justify-between gap-1.5 text-[11px] sm:text-[12px] font-semibold text-left cursor-pointer disabled:opacity-50"
             style={
               wantUpgrade
                 ? {

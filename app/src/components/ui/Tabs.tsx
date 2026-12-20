@@ -43,7 +43,7 @@ export function SegmentedControl<T extends string>({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-[6px] font-semibold transition-colors duration-[var(--duration-fast)] cursor-pointer min-w-[40px] ${
+            className={`ax-pressable inline-flex items-center justify-center gap-1.5 rounded-[6px] font-semibold cursor-pointer min-w-[40px] ${
               size === 'sm'
                 ? 'min-h-[40px] md:min-h-[34px] px-2.5 text-[12px]'
                 : 'min-h-[40px] md:min-h-[36px] px-3 text-[13px]'
@@ -104,7 +104,7 @@ export function Pill({
     <button
       type={type}
       aria-pressed={active}
-      className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] min-w-[44px] px-3.5 rounded-[var(--radius-full)] text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors duration-[var(--duration-fast)] ${className}`}
+      className={`ax-pressable inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[38px] min-w-[44px] px-3.5 rounded-[var(--radius-full)] text-[13px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${className}`}
       style={
         active
           ? {

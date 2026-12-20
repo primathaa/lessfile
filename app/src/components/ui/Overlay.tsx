@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { X } from 'lucide-react';
+import { usePresence } from '@/lib/use-presence';
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   const selector = [
@@ -101,26 +102,30 @@ export function Dialog({
   const titleId = useId();
   const descId = useId();
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const { mounted, state } = usePresence(open, 175);
   useModalAccessibility(open, onClose, panelRef);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   return (
     <div
-      className="fixed inset-0 z-[140] flex items-center justify-center p-3 sm:p-5"
+      data-state={state}
+      aria-hidden={!open || undefined}
+      className="ax-overlay-backdrop fixed inset-0 z-[140] flex items-center justify-center p-3 sm:p-5"
       style={{ backgroundColor: 'rgba(10, 19, 23, 0.56)' }}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (open && e.target === e.currentTarget) onClose();
       }}
     >
       <div
         ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={description ? descId : undefined}
+        role={open ? 'dialog' : undefined}
+        aria-modal={open ? 'true' : undefined}
+        aria-labelledby={open ? titleId : undefined}
+        aria-describedby={open && description ? descId : undefined}
         tabIndex={-1}
-        className={`w-full ${maxWidthClass} flex flex-col rounded-[var(--radius-container)] overflow-hidden`}
+        data-state={state}
+        className={`ax-dialog-panel w-full ${maxWidthClass} flex flex-col rounded-[var(--radius-container)] overflow-hidden`}
         style={{
           maxHeight: 'min(88vh, 88dvh)',
           backgroundColor: 'var(--color-bg-popover)',
@@ -154,7 +159,7 @@ export function Dialog({
             type="button"
             aria-label={closeLabel}
             onClick={onClose}
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-[40px] md:min-h-[40px] -my-1 -mr-1 rounded-[var(--radius-element)] cursor-pointer hover:opacity-80"
+            className="ax-pressable inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-[40px] md:min-h-[40px] -my-1 -mr-1 rounded-[var(--radius-element)] cursor-pointer hover:opacity-80"
             style={{ color: 'var(--color-text-secondary)' }}
           >
             <X className="w-5 h-5" aria-hidden="true" />
@@ -200,30 +205,35 @@ export function Sheet({
 }: SheetProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const { mounted, state } = usePresence(open, 175);
   useModalAccessibility(open, onClose, panelRef);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const isBottom = side === 'bottom';
   const isLeft = side === 'left';
 
   return (
     <div
-      className={`fixed inset-0 z-[140] flex ${
+      data-state={state}
+      aria-hidden={!open || undefined}
+      className={`ax-overlay-backdrop fixed inset-0 z-[140] flex ${
         isBottom ? 'items-end justify-center' : isLeft ? 'items-stretch justify-start' : 'items-stretch justify-end'
       }`}
       style={{ backgroundColor: 'rgba(10, 19, 23, 0.56)' }}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (open && e.target === e.currentTarget) onClose();
       }}
     >
       <div
         ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
+        role={open ? 'dialog' : undefined}
+        aria-modal={open ? 'true' : undefined}
+        aria-labelledby={open ? titleId : undefined}
         tabIndex={-1}
-        className={`flex flex-col overflow-hidden ${
+        data-side={side}
+        data-state={state}
+        className={`ax-sheet-panel flex flex-col overflow-hidden ${
           isBottom
             ? 'w-full max-w-2xl rounded-t-[16px]'
             : 'w-full max-w-[380px] ax-h-dvh'
@@ -262,7 +272,7 @@ export function Sheet({
             type="button"
             aria-label={closeLabel}
             onClick={onClose}
-            className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-[40px] md:min-h-[40px] -my-1 -mr-1 rounded-[var(--radius-element)] cursor-pointer hover:opacity-80"
+            className="ax-pressable inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-[40px] md:min-h-[40px] -my-1 -mr-1 rounded-[var(--radius-element)] cursor-pointer hover:opacity-80"
             style={{ color: 'var(--color-text-secondary)' }}
           >
             <X className="w-5 h-5" aria-hidden="true" />

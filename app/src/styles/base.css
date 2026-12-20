@@ -356,13 +356,214 @@ body {
   backdrop-filter: blur(12px);
 }
 
+/* Astryx Motion System — Overlays, Drawers, Sheets, Toasts, Floating Cart & Micro-interactions */
+.ax-overlay-backdrop {
+  opacity: 0;
+  will-change: opacity;
+}
+
+.ax-overlay-backdrop[data-state='entering'] {
+  opacity: 0;
+}
+
+.ax-overlay-backdrop[data-state='open'] {
+  opacity: 1;
+  transition: opacity var(--duration-medium) var(--ease-entrance);
+}
+
+.ax-overlay-backdrop[data-state='closing'] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-exit) var(--ease-exit);
+}
+
+.ax-dialog-panel {
+  opacity: 0;
+  transform: translate3d(0, 12px, 0) scale(0.97);
+  will-change: transform, opacity;
+}
+
+.ax-dialog-panel[data-state='entering'] {
+  opacity: 0;
+  transform: translate3d(0, 12px, 0) scale(0.97);
+}
+
+.ax-dialog-panel[data-state='open'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    transform var(--duration-medium) var(--ease-entrance),
+    opacity var(--duration-medium) var(--ease-entrance);
+}
+
+.ax-dialog-panel[data-state='closing'] {
+  opacity: 0;
+  transform: translate3d(0, 12px, 0) scale(0.97);
+  pointer-events: none;
+  transition:
+    transform var(--duration-exit) var(--ease-exit),
+    opacity var(--duration-exit) var(--ease-exit);
+}
+
+.ax-sheet-panel {
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.ax-sheet-panel[data-side='bottom'][data-state='entering'] {
+  opacity: 0;
+  transform: translate3d(0, 100%, 0);
+}
+
+.ax-sheet-panel[data-side='right'][data-state='entering'] {
+  opacity: 0;
+  transform: translate3d(100%, 0, 0);
+}
+
+.ax-sheet-panel[data-side='left'][data-state='entering'] {
+  opacity: 0;
+  transform: translate3d(-100%, 0, 0);
+}
+
+.ax-sheet-panel[data-state='open'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--duration-medium) var(--ease-entrance),
+    opacity var(--duration-medium) var(--ease-entrance);
+}
+
+.ax-sheet-panel[data-side='bottom'][data-state='closing'] {
+  opacity: 0;
+  transform: translate3d(0, 100%, 0);
+  pointer-events: none;
+  transition:
+    transform var(--duration-exit) var(--ease-exit),
+    opacity var(--duration-exit) var(--ease-exit);
+}
+
+.ax-sheet-panel[data-side='right'][data-state='closing'] {
+  opacity: 0;
+  transform: translate3d(100%, 0, 0);
+  pointer-events: none;
+  transition:
+    transform var(--duration-exit) var(--ease-exit),
+    opacity var(--duration-exit) var(--ease-exit);
+}
+
+.ax-sheet-panel[data-side='left'][data-state='closing'] {
+  opacity: 0;
+  transform: translate3d(-100%, 0, 0);
+  pointer-events: none;
+  transition:
+    transform var(--duration-exit) var(--ease-exit),
+    opacity var(--duration-exit) var(--ease-exit);
+}
+
+.ax-toast-item {
+  opacity: 0;
+  transform: translate3d(0, -10px, 0) scale(0.98);
+  will-change: transform, opacity;
+}
+
+.ax-toast-item[data-state='entering'] {
+  opacity: 0;
+  transform: translate3d(0, -10px, 0) scale(0.98);
+}
+
+.ax-toast-item[data-state='open'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    transform var(--duration-fast-max) var(--ease-entrance),
+    opacity var(--duration-fast-max) var(--ease-entrance);
+}
+
+.ax-toast-item[data-state='closing'] {
+  opacity: 0;
+  transform: translate3d(0, -8px, 0) scale(0.98);
+  pointer-events: none;
+  transition:
+    transform var(--duration-exit) var(--ease-exit),
+    opacity var(--duration-exit) var(--ease-exit);
+}
+
+.ax-floating-cart {
+  opacity: 0;
+  transform: translate3d(0, 16px, 0);
+  will-change: transform, opacity;
+}
+
+.ax-floating-cart[data-state='entering'] {
+  opacity: 0;
+  transform: translate3d(0, 16px, 0);
+}
+
+.ax-floating-cart[data-state='open'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard);
+}
+
+.ax-floating-cart[data-state='closing'] {
+  opacity: 0;
+  transform: translate3d(0, 16px, 0);
+  pointer-events: none;
+  transition:
+    transform var(--duration-exit) var(--ease-exit),
+    opacity var(--duration-exit) var(--ease-exit);
+}
+
+/* Micro-interactions: crisp press feedback with Astryx fast + standard curve */
+.ax-pressable {
+  transition-property: opacity, transform, background-color, border-color, color;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-standard);
+}
+
+.ax-pressable:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* High-frequency hover (admin dense table rows): instant feedback, zero cursor lag */
+.ax-table-row:hover {
+  background-color: var(--color-bg-muted);
+}
+
+/* Reduced Motion — Astryx Standard:
+   1) Mouse / trackpad: zero movement, instant final state (transform: none; transition: none;)
+   2) Touch (pointer: coarse): zero movement, 200ms linear opacity cross-fade only */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition: none !important;
     scroll-behavior: auto !important;
+  }
+
+  .ax-overlay-backdrop,
+  .ax-dialog-panel,
+  .ax-sheet-panel,
+  .ax-toast-item,
+  .ax-floating-cart,
+  .ax-pressable,
+  .ax-pill-scroll-btn {
+    transform: none;
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) and (pointer: coarse) {
+  .ax-overlay-backdrop,
+  .ax-dialog-panel,
+  .ax-sheet-panel,
+  .ax-toast-item,
+  .ax-floating-cart {
+    transform: none;
+    transition: opacity 200ms linear !important;
   }
 }
