@@ -1,10 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   UPGRADE_COMBO_PRICE_IDR,
-  computeVoucherDiscount,
+  evaluateVoucherRules,
   isUpgradeEligibleCategory,
   normalizeMenuCode,
-  todayJakartaYmd,
+  type VoucherEvaluationResult,
 } from './format';
 import type { AnnouncementItem } from './types';
 
@@ -28,13 +28,7 @@ interface StoredCartPayload {
   voucherCode: string;
 }
 
-export interface EvaluatedVoucher {
-  code: string;
-  discountIdr: number;
-  announcement: AnnouncementItem | null;
-  errorReason: 'notFound' | 'expired' | 'notEligible' | 'minOrder' | null;
-  minOrderRequired: number;
-}
+export type EvaluatedVoucher = VoucherEvaluationResult;
 
 export interface CartContextValue {
   items: CartEntry[];
@@ -62,6 +56,7 @@ export interface CartContextValue {
   evaluateVoucher: (
     announcements: AnnouncementItem[],
     isMemberSignedIn: boolean,
+    redeemedCodes?: ReadonlySet<string>,
   ) => EvaluatedVoucher | null;
 }
 
@@ -325,69 +320,17 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   );
 
   const evaluateVoucher = useCallback(
-    (announcements: AnnouncementItem[], isMemberSignedIn: boolean): EvaluatedVoucher | null => {
-      const code = state.voucherCode;
-      if (!code) return null;
-      const matches = announcements.filter(
-        (a) => String(a.voucher_code ?? '').trim().toUpperCase() === code,
-      );
-      if (matches.length === 0) {
-        return {
-          code,
-          discountIdr: 0,
-          announcement: null,
-          errorReason: isMemberSignedIn ? 'notFound' : 'notFound',
-          minOrderRequired: 0,
-        };
-      }
-      const today = todayJakartaYmd();
-      for (const ann of matches) {
-        if (!ann.active) continue;
-        if (ann.expires_at && ann.expires_at < today) {
-          return {
-            code,
-            discountIdr: 0,
-            announcement: ann,
-            errorReason: 'expired',
-            minOrderRequired: 0,
-          };
-        }
-        if (ann.audience === 'specific' && !isMemberSignedIn) {
-          return {
-            code,
-            discountIdr: 0,
-            announcement: ann,
-            errorReason: 'notEligible',
-            minOrderRequired: 0,
-          };
-        }
-        const minOrder = Math.max(0, Number(ann.min_order) || 0);
-        if (subtotal < minOrder) {
-          return {
-            code,
-            discountIdr: 0,
-            announcement: ann,
-            errorReason: 'minOrder',
-            minOrderRequired: minOrder,
-          };
-        }
-        const discountIdr = computeVoucherDiscount(ann, subtotal);
-        return {
-          code,
-          discountIdr,
-          announcement: ann,
-          errorReason: null,
-          minOrderRequired: minOrder,
-        };
-      }
-      return {
-        code,
-        discountIdr: 0,
-        announcement: null,
-        errorReason: 'notFound',
-        minOrderRequired: 0,
-      };
-    },
+    (
+      announcements: AnnouncementItem[],
+      isMemberSignedIn: boolean,
+      redeemedCodes?: ReadonlySet<string>,
+    ): EvaluatedVoucher | null =>
+      evaluateVoucherRules(announcements, {
+        code: state.voucherCode,
+        subtotal,
+        isMemberSignedIn,
+        redeemedCodes,
+      }),
     [state.voucherCode, subtotal],
   );
 

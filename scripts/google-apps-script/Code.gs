@@ -54,17 +54,42 @@ const SHEET_SCHEMAS = {
     "voucher_code",
     "discount_type",
     "discount_value",
+    "max_discount",
     "min_order",
+    "max_uses",
+    "used_count",
+    "per_user_limit",
     "expires_at",
+    "terms",
+    "voucher_status",
     "active",
     "created_at",
     "created_by",
   ],
+  Vouchers: [
+    "code",
+    "title",
+    "type",
+    "value",
+    "max_discount",
+    "min_order",
+    "max_uses",
+    "used_count",
+    "per_user_limit",
+    "expires_at",
+    "terms",
+    "status",
+    "audience",
+    "target_emails",
+    "announcement_id",
+    "updated_at",
+  ],
+  VoucherRedemptions: ["id", "voucher_code", "order_id", "customer_key", "redeemed_at"],
   Settings: ["key", "value"],
   AuditLog: ["id", "timestamp", "admin", "action", "target", "status", "details"],
 };
 
-const SCHEMA_VERSION = "2";
+const SCHEMA_VERSION = "3";
 const UPGRADE_PRICE_IDR = 4000;
 const PASSWORD_HASH_ITERATIONS = 2000;
 const MIN_PASSWORD_LENGTH = 8;
@@ -294,6 +319,60 @@ function cellToYmd(val) {
   return String(val).trim();
 }
 
+function cellToExpiresAt(val) {
+  if (val === null || val === undefined || val === "") return "";
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    const hm = Utilities.formatDate(val, "Asia/Jakarta", "HH:mm");
+    const ymd = Utilities.formatDate(val, "Asia/Jakarta", "yyyy-MM-dd");
+    return hm === "00:00" ? ymd : ymd + " " + hm;
+  }
+  return String(val).trim();
+}
+
+function validateExpiresAtWib(raw) {
+  const s = cellToExpiresAt(raw);
+  if (!s) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    return validateDateYmd(s) || null;
+  }
+  const dtMatch = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(s);
+  if (dtMatch) {
+    const validDay = validateDateYmd(dtMatch[1]);
+    if (!validDay) return null;
+    const hh = parseInt(dtMatch[2], 10);
+    const mm = parseInt(dtMatch[3], 10);
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+    return validDay + " " + dtMatch[2] + ":" + dtMatch[3];
+  }
+  const ms = Date.parse(s);
+  if (isNaN(ms)) return null;
+  return Utilities.formatDate(new Date(ms), "Asia/Jakarta", "yyyy-MM-dd HH:mm");
+}
+
+function parseExpiresAtWibMs(raw) {
+  const s = cellToExpiresAt(raw);
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const ms = Date.parse(s + "T23:59:59+07:00");
+    return isNaN(ms) ? null : ms;
+  }
+  const dtMatch = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(s);
+  if (dtMatch) {
+    const sec = dtMatch[4] || "59";
+    const ms = Date.parse(dtMatch[1] + "T" + dtMatch[2] + ":" + dtMatch[3] + ":" + sec + "+07:00");
+    return isNaN(ms) ? null : ms;
+  }
+  const isoMs = Date.parse(s);
+  return isNaN(isoMs) ? null : isoMs;
+}
+
+function isVoucherExpiredWib(raw, nowMs) {
+  const expMs = parseExpiresAtWibMs(raw);
+  if (expMs === null) return false;
+  const current = typeof nowMs === "number" ? nowMs : Date.now();
+  return current > expMs;
+}
+
 function cellToHm(val) {
   if (val === null || val === undefined || val === "") return "";
   if (val instanceof Date && !isNaN(val.getTime())) {
@@ -497,7 +576,36 @@ function formatScheduleOut(s) {
   };
 }
 
-function formatAnnouncementAdminOut(a) {
+function formatAnnouncementAdminOut(a, voucherRow) {
+  const code = String(a.voucher_code || "").trim().toUpperCase();
+  const v = voucherRow || null;
+  const maxDiscount = Math.max(0, Number(v ? v.max_discount : a.max_discount) || 0);
+  const maxUses = Math.max(0, Number(v ? v.max_uses : a.max_uses) || 0);
+  const usedCount = Math.max(0, Number(v ? v.used_count : a.used_count) || 0);
+  const rawPerUser = v && v.per_user_limit !== "" && v.per_user_limit !== undefined
+    ? v.per_user_limit
+    : a.per_user_limit;
+  const perUserLimit = rawPerUser === "" || rawPerUser === null || rawPerUser === undefined
+    ? (code ? 1 : 0)
+    : Math.max(0, Number(rawPerUser) || 0);
+  const expiresAt = cellToExpiresAt(v && v.expires_at ? v.expires_at : a.expires_at);
+  const terms = String((v && v.terms !== undefined ? v.terms : a.terms) || "");
+  const active = toBool(a.active, false);
+  const voucherStatus = code
+    ? resolveVoucherEffectiveStatus(
+        {
+          active: active,
+          status: v ? v.status : a.voucher_status,
+          expires_at: expiresAt,
+          max_uses: maxUses,
+          used_count: usedCount,
+        },
+        Date.now()
+      )
+    : active
+      ? "Aktif"
+      : "Nonaktif";
+
   return {
     id: String(a.id || ""),
     title: String(a.title || ""),
@@ -505,21 +613,90 @@ function formatAnnouncementAdminOut(a) {
     category: String(a.category || "info"),
     audience: String(a.audience || "all"),
     target_emails: String(a.target_emails || ""),
-    voucher_code: String(a.voucher_code || "").trim().toUpperCase(),
-    discount_type: String(a.discount_type || "fixed").toLowerCase() === "percent" ? "percent" : "fixed",
-    discount_value: Math.max(0, Number(a.discount_value) || 0),
-    min_order: Math.max(0, Number(a.min_order) || 0),
-    expires_at: cellToYmd(a.expires_at),
-    active: toBool(a.active, false),
+    voucher_code: code,
+    discount_type: String((v ? v.type : a.discount_type) || "fixed").toLowerCase() === "percent" ? "percent" : "fixed",
+    discount_value: Math.max(0, Number(v ? v.value : a.discount_value) || 0),
+    max_discount: maxDiscount,
+    min_order: Math.max(0, Number(v ? v.min_order : a.min_order) || 0),
+    max_uses: maxUses,
+    used_count: usedCount,
+    per_user_limit: perUserLimit,
+    expires_at: expiresAt,
+    terms: terms,
+    voucher_status: voucherStatus,
+    active: active,
     created_at: cellToIso(a.created_at),
     created_by: String(a.created_by || ""),
   };
 }
 
-function sanitizeAnnouncementPublic(a) {
+function formatVoucherOut(v) {
+  const code = String(v.code || "").trim().toUpperCase();
+  const maxUses = Math.max(0, Number(v.max_uses) || 0);
+  const usedCount = Math.max(0, Number(v.used_count) || 0);
+  const rawPerUser = v.per_user_limit;
+  const perUserLimit =
+    rawPerUser === "" || rawPerUser === null || rawPerUser === undefined
+      ? 1
+      : Math.max(0, Number(rawPerUser) || 0);
+  const expiresAt = cellToExpiresAt(v.expires_at);
+  const effectiveStatus = resolveVoucherEffectiveStatus(
+    {
+      status: v.status,
+      expires_at: expiresAt,
+      max_uses: maxUses,
+      used_count: usedCount,
+    },
+    Date.now()
+  );
+  return {
+    code: code,
+    title: String(v.title || ""),
+    type: String(v.type || "fixed").toLowerCase() === "percent" ? "percent" : "fixed",
+    value: Math.max(0, Number(v.value) || 0),
+    max_discount: Math.max(0, Number(v.max_discount) || 0),
+    min_order: Math.max(0, Number(v.min_order) || 0),
+    max_uses: maxUses,
+    used_count: usedCount,
+    per_user_limit: perUserLimit,
+    expires_at: expiresAt,
+    terms: String(v.terms || ""),
+    status: effectiveStatus,
+    audience: String(v.audience || "all"),
+    announcement_id: String(v.announcement_id || ""),
+    updated_at: cellToIso(v.updated_at),
+  };
+}
+
+function sanitizeAnnouncementPublic(a, voucherRow) {
   const code = String(a.voucher_code || "").trim().toUpperCase();
-  const dVal = Number(a.discount_value) || 0;
+  const v = voucherRow || null;
+  const dVal = Number(v ? v.value : a.discount_value) || 0;
   const hasVoucher = Boolean(code && dVal > 0);
+  const maxDiscount = Math.max(0, Number(v ? v.max_discount : a.max_discount) || 0);
+  const maxUses = Math.max(0, Number(v ? v.max_uses : a.max_uses) || 0);
+  const usedCount = Math.max(0, Number(v ? v.used_count : a.used_count) || 0);
+  const rawPerUser = v && v.per_user_limit !== "" && v.per_user_limit !== undefined
+    ? v.per_user_limit
+    : a.per_user_limit;
+  const perUserLimit = rawPerUser === "" || rawPerUser === null || rawPerUser === undefined
+    ? 1
+    : Math.max(0, Number(rawPerUser) || 0);
+  const expiresAt = cellToExpiresAt(v && v.expires_at ? v.expires_at : a.expires_at);
+  const terms = String((v && v.terms !== undefined ? v.terms : a.terms) || "");
+  const effectiveStatus = hasVoucher
+    ? resolveVoucherEffectiveStatus(
+        {
+          active: toBool(a.active, true),
+          status: v ? v.status : a.voucher_status,
+          expires_at: expiresAt,
+          max_uses: maxUses,
+          used_count: usedCount,
+        },
+        Date.now()
+      )
+    : "Aktif";
+
   return {
     id: String(a.id || ""),
     title: String(a.title || ""),
@@ -530,10 +707,17 @@ function sanitizeAnnouncementPublic(a) {
     voucher: hasVoucher
       ? {
           code: code,
-          discount_type: String(a.discount_type || "fixed").toLowerCase() === "percent" ? "percent" : "fixed",
+          title: String((v && v.title) || a.title || ""),
+          discount_type: String((v ? v.type : a.discount_type) || "fixed").toLowerCase() === "percent" ? "percent" : "fixed",
           discount_value: dVal,
-          min_order: Math.max(0, Number(a.min_order) || 0),
-          expires_at: cellToYmd(a.expires_at),
+          max_discount: maxDiscount,
+          min_order: Math.max(0, Number(v ? v.min_order : a.min_order) || 0),
+          max_uses: maxUses,
+          used_count: usedCount,
+          per_user_limit: perUserLimit,
+          expires_at: expiresAt,
+          terms: terms,
+          status: effectiveStatus,
         }
       : null,
   };
@@ -774,6 +958,8 @@ function migrateSchemas() {
       sheet.getRange(1, 1, 1, nextHeaders.length).setValues([nextHeaders]);
     }
   });
+  // Idempotent backfill: ensure existing Announcements with voucher_code exist in Vouchers tab
+  backfillVouchersFromAnnouncements(ss);
   PropertiesService.getScriptProperties().setProperty("SCHEMA_VERSION", SCHEMA_VERSION);
   return { ok: true, schema_version: SCHEMA_VERSION };
 }
@@ -1051,26 +1237,425 @@ function checkAndIncrementLookupRateLimit(normalizedContact, txId) {
 
 /* ========================== Domain Helpers ========================== */
 
-function isAnnouncementEligibleFor(ann, memberEmail, todayYmd) {
+function extractCustomerTokens(phone, email) {
+  const tokens = [];
+  const normPhone = normalizePhone(phone);
+  if (normPhone) tokens.push("phone:" + normPhone);
+  const normEmail = validateEmail(email);
+  if (normEmail) tokens.push("email:" + normEmail);
+  return tokens;
+}
+
+function buildCustomerKey(phone, email) {
+  return extractCustomerTokens(phone, email).join("|");
+}
+
+function parseRedemptionTokens(rawKey) {
+  const raw = String(rawKey || "").trim();
+  if (!raw) return [];
+  const parts = raw.split("|");
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i].trim();
+    if (!p) continue;
+    if (p.indexOf("phone:") === 0) {
+      const np = normalizePhone(p.slice(6));
+      if (np) out.push("phone:" + np);
+    } else if (p.indexOf("email:") === 0) {
+      const ne = validateEmail(p.slice(6));
+      if (ne) out.push("email:" + ne);
+    } else {
+      const ne = validateEmail(p);
+      if (ne) {
+        out.push("email:" + ne);
+      } else {
+        const np = normalizePhone(p);
+        if (np) out.push("phone:" + np);
+        else out.push(p.toLowerCase());
+      }
+    }
+  }
+  return out;
+}
+
+function countCustomerRedemptions(redemptions, voucherCode, phone, email) {
+  const code = String(voucherCode || "").trim().toUpperCase();
+  if (!code) return 0;
+  const custTokens = extractCustomerTokens(phone, email);
+  if (custTokens.length === 0) return 0;
+  let count = 0;
+  for (let i = 0; i < redemptions.length; i++) {
+    const r = redemptions[i];
+    if (String(r.voucher_code || "").trim().toUpperCase() !== code) continue;
+    const rowTokens = parseRedemptionTokens(r.customer_key);
+    for (let j = 0; j < custTokens.length; j++) {
+      if (rowTokens.indexOf(custTokens[j]) >= 0) {
+        count++;
+        break;
+      }
+    }
+  }
+  return count;
+}
+
+function resolveVoucherEffectiveStatus(v, nowMs) {
+  const rawStatus = String((v && v.status) || "").trim().toLowerCase();
+  const explicitlyInactive =
+    (v && v.active === false) || rawStatus === "nonaktif" || rawStatus === "inactive";
+  if (explicitlyInactive) return "Nonaktif";
+  const maxUses = Math.max(0, Number(v && v.max_uses) || 0);
+  const usedCount = Math.max(0, Number(v && v.used_count) || 0);
+  if (rawStatus === "habis" || (maxUses > 0 && usedCount >= maxUses)) return "Habis";
+  if (rawStatus === "kadaluarsa" || isVoucherExpiredWib(v && v.expires_at, nowMs)) return "Kadaluarsa";
+  return "Aktif";
+}
+
+function findVoucherRowForAnnouncement(voucherRows, ann) {
+  const code = String((ann && ann.voucher_code) || "").trim().toUpperCase();
+  if (!code) return null;
+  const annId = String((ann && ann.id) || "");
+  if (annId) {
+    const byAnn = voucherRows.find(function (v) {
+      return String(v.announcement_id || "") === annId && String(v.code || "").trim().toUpperCase() === code;
+    });
+    if (byAnn) return byAnn;
+  }
+  return (
+    voucherRows.find(function (v) {
+      return String(v.code || "").trim().toUpperCase() === code;
+    }) || null
+  );
+}
+
+function buildVoucherRowFromAnnouncement(ann, existingVoucher) {
+  const code = String(ann.voucher_code || "").trim().toUpperCase();
+  const maxUses = Math.max(0, Number(ann.max_uses) || 0);
+  const usedCount = Math.max(
+    0,
+    Number(existingVoucher ? existingVoucher.used_count : ann.used_count) || 0
+  );
+  const rawPerUser = ann.per_user_limit;
+  const perUserLimit =
+    rawPerUser === "" || rawPerUser === null || rawPerUser === undefined
+      ? existingVoucher && existingVoucher.per_user_limit !== "" && existingVoucher.per_user_limit !== undefined
+        ? Math.max(0, Number(existingVoucher.per_user_limit) || 0)
+        : 1
+      : Math.max(0, Number(rawPerUser) || 0);
+  const expiresAt = cellToExpiresAt(ann.expires_at);
+  const active = toBool(ann.active, true);
+  const status = !active
+    ? "Nonaktif"
+    : maxUses > 0 && usedCount >= maxUses
+      ? "Habis"
+      : isVoucherExpiredWib(expiresAt, Date.now())
+        ? "Kadaluarsa"
+        : "Aktif";
+  return {
+    code: code,
+    title: String(ann.title || ""),
+    type: String(ann.discount_type || "fixed").toLowerCase() === "percent" ? "percent" : "fixed",
+    value: Math.max(0, Number(ann.discount_value) || 0),
+    max_discount: Math.max(0, Number(ann.max_discount) || 0),
+    min_order: Math.max(0, Number(ann.min_order) || 0),
+    max_uses: maxUses,
+    used_count: usedCount,
+    per_user_limit: perUserLimit,
+    expires_at: expiresAt,
+    terms: String(ann.terms || ""),
+    status: status,
+    audience: String(ann.audience || "all"),
+    target_emails: String(ann.target_emails || ""),
+    announcement_id: String(ann.id || ""),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+function syncVoucherRowFromAnnouncement(ss, ann, prevCode) {
+  const vouchers = readRows(ss, "Vouchers");
+  const annId = String(ann.id || "");
+  const nextCode = String(ann.voucher_code || "").trim().toUpperCase();
+  const oldCode = String(prevCode || "").trim().toUpperCase();
+
+  let existingIdx = -1;
+  if (annId) {
+    existingIdx = vouchers.findIndex(function (v) {
+      return String(v.announcement_id || "") === annId;
+    });
+  }
+  if (existingIdx < 0 && oldCode) {
+    existingIdx = vouchers.findIndex(function (v) {
+      return String(v.code || "").trim().toUpperCase() === oldCode && !v.announcement_id;
+    });
+  }
+
+  if (!nextCode) {
+    if (existingIdx >= 0) {
+      vouchers.splice(existingIdx, 1);
+      writeAllRows(ss, "Vouchers", vouchers);
+    }
+    return null;
+  }
+
+  const existing = existingIdx >= 0 ? vouchers[existingIdx] : null;
+  const row = buildVoucherRowFromAnnouncement(ann, existing);
+  if (existingIdx >= 0) {
+    vouchers[existingIdx] = row;
+  } else {
+    vouchers.unshift(row);
+  }
+  writeAllRows(ss, "Vouchers", vouchers);
+  return row;
+}
+
+function backfillVouchersFromAnnouncements(ss) {
+  const anns = readRows(ss, "Announcements");
+  if (!anns || anns.length === 0) return;
+  const vouchers = readRows(ss, "Vouchers");
+  let changed = false;
+  for (let i = 0; i < anns.length; i++) {
+    const a = anns[i];
+    const code = String(a.voucher_code || "").trim().toUpperCase();
+    if (!code) continue;
+    const hit = findVoucherRowForAnnouncement(vouchers, a);
+    if (!hit) {
+      vouchers.push(buildVoucherRowFromAnnouncement(a, null));
+      changed = true;
+    }
+  }
+  if (changed) {
+    writeAllRows(ss, "Vouchers", vouchers);
+  }
+}
+
+function isAnnouncementEligibleFor(ann, memberEmail, nowMs, voucherRow, redemptions, custPhone) {
   if (!toBool(ann.active, false)) return false;
-  const exp = cellToYmd(ann.expires_at);
-  if (exp && exp < todayYmd) return false;
+  const v = voucherRow || null;
+  const exp = cellToExpiresAt(v && v.expires_at ? v.expires_at : ann.expires_at);
+  if (exp && isVoucherExpiredWib(exp, nowMs)) return false;
+
   const aud = String(ann.audience || "all").trim().toLowerCase();
-  if (aud !== "specific") return true;
-  if (!memberEmail) return false;
-  const targets = parseTargetEmailList(ann.target_emails);
-  return targets.indexOf(memberEmail.toLowerCase()) >= 0;
+  if (aud === "specific") {
+    if (!memberEmail) return false;
+    const targets = parseTargetEmailList(ann.target_emails);
+    if (targets.indexOf(memberEmail.toLowerCase()) < 0) return false;
+  }
+
+  const code = String(ann.voucher_code || "").trim().toUpperCase();
+  if (code) {
+    const maxUses = Math.max(0, Number(v ? v.max_uses : ann.max_uses) || 0);
+    const usedCount = Math.max(0, Number(v ? v.used_count : ann.used_count) || 0);
+    const status = resolveVoucherEffectiveStatus(
+      {
+        active: true,
+        status: v ? v.status : ann.voucher_status,
+        expires_at: exp,
+        max_uses: maxUses,
+        used_count: usedCount,
+      },
+      nowMs
+    );
+    if (status !== "Aktif") return false;
+
+    const rawPerUser =
+      v && v.per_user_limit !== "" && v.per_user_limit !== undefined
+        ? v.per_user_limit
+        : ann.per_user_limit;
+    const perUserLimit =
+      rawPerUser === "" || rawPerUser === null || rawPerUser === undefined
+        ? 1
+        : Math.max(0, Number(rawPerUser) || 0);
+    if (perUserLimit > 0 && Array.isArray(redemptions)) {
+      const usedByCustomer = countCustomerRedemptions(redemptions, code, custPhone, memberEmail);
+      if (usedByCustomer >= perUserLimit) return false;
+    }
+  }
+
+  return true;
 }
 
 function computeVoucherDiscount(ann, subtotal) {
-  const dVal = Math.max(0, Number(ann.discount_value) || 0);
-  if (dVal <= 0) return 0;
-  const dType = String(ann.discount_type || "fixed").trim().toLowerCase();
+  const dVal = Math.max(0, Number(ann.value !== undefined ? ann.value : ann.discount_value) || 0);
+  if (dVal <= 0 || subtotal <= 0) return 0;
+  const dType = String(ann.type !== undefined ? ann.type : ann.discount_type || "fixed")
+    .trim()
+    .toLowerCase();
   if (dType === "percent") {
     const pct = Math.min(100, Math.max(0, dVal));
-    return Math.min(subtotal, Math.floor((subtotal * pct) / 100));
+    let raw = Math.floor((subtotal * pct) / 100);
+    const maxDisc = Math.max(0, Number(ann.max_discount) || 0);
+    if (maxDisc > 0) {
+      raw = Math.min(raw, maxDisc);
+    }
+    return Math.min(subtotal, raw);
   }
   return Math.min(subtotal, dVal);
+}
+
+function evaluateVoucherServer(ss, opts) {
+  const code = String((opts && opts.code) || "").trim().toUpperCase();
+  const subtotal = Math.max(0, Number(opts && opts.subtotal) || 0);
+  const memberSess = (opts && opts.memberSess) || null;
+  const custPhone = (opts && opts.custPhone) || "";
+  const custEmail = (opts && opts.custEmail) || (memberSess ? memberSess.email : "");
+  const nowMs = Date.now();
+
+  if (!code) {
+    return { ok: false, httpCode: 400, reason: "notFound", message: "Kode voucher wajib diisi" };
+  }
+
+  const vouchers = readRows(ss, "Vouchers");
+  const anns = readRows(ss, "Announcements");
+  const redemptions = readRows(ss, "VoucherRedemptions");
+
+  // Build candidate entries from Vouchers + any unsynced Announcements rows
+  const candidates = [];
+  const coveredAnnIds = {};
+  for (let i = 0; i < vouchers.length; i++) {
+    const v = vouchers[i];
+    if (String(v.code || "").trim().toUpperCase() !== code) continue;
+    const linkedAnn = v.announcement_id
+      ? anns.find(function (a) {
+          return String(a.id || "") === String(v.announcement_id);
+        }) || null
+      : null;
+    if (linkedAnn) coveredAnnIds[String(linkedAnn.id)] = true;
+    candidates.push({ voucher: v, ann: linkedAnn });
+  }
+  for (let i = 0; i < anns.length; i++) {
+    const a = anns[i];
+    if (String(a.voucher_code || "").trim().toUpperCase() !== code) continue;
+    if (coveredAnnIds[String(a.id)]) continue;
+    candidates.push({ voucher: null, ann: a });
+  }
+
+  if (candidates.length === 0) {
+    return { ok: false, httpCode: 400, reason: "notFound", message: "Kode voucher tidak ditemukan" };
+  }
+
+  let eligibleCount = 0;
+  let eligibleMatch = null;
+  let eligibleDiscount = 0;
+  let failPriority = 0;
+  let failCode = 400;
+  let failReason = "notFound";
+  let failMessage = "Voucher tidak berlaku";
+  let failMinOrder = 0;
+
+  function recordFail(priority, httpCode, reason, message, minOrd) {
+    if (priority > failPriority) {
+      failPriority = priority;
+      failCode = httpCode;
+      failReason = reason;
+      failMessage = message;
+      failMinOrder = minOrd || 0;
+    }
+  }
+
+  for (let i = 0; i < candidates.length; i++) {
+    const entry = candidates[i];
+    const v = entry.voucher;
+    const a = entry.ann;
+
+    const rawActive = a ? toBool(a.active, false) : String((v && v.status) || "Aktif").toLowerCase() !== "nonaktif";
+    const rawStatus = String((v && v.status) || (a && a.voucher_status) || (rawActive ? "Aktif" : "Nonaktif"))
+      .trim()
+      .toLowerCase();
+    const maxUses = Math.max(0, Number(v ? v.max_uses : a && a.max_uses) || 0);
+    const usedCount = Math.max(0, Number(v ? v.used_count : a && a.used_count) || 0);
+    if (rawStatus === "habis" || (maxUses > 0 && usedCount >= maxUses)) {
+      recordFail(4, 409, "quotaExhausted", "Kuota voucher sudah habis", 0);
+      continue;
+    }
+    if (!rawActive || rawStatus === "nonaktif" || rawStatus === "inactive") {
+      recordFail(1, 400, "inactive", "Voucher tidak aktif", 0);
+      continue;
+    }
+
+    const aud = String((v && v.audience) || (a && a.audience) || "all").trim().toLowerCase();
+    const targetEmailsRaw = (v && v.target_emails) || (a && a.target_emails) || "";
+    if (aud === "specific") {
+      if (!memberSess) {
+        recordFail(2, 403, "notEligible", "Voucher khusus member, silakan masuk terlebih dahulu", 0);
+        continue;
+      }
+      const targets = parseTargetEmailList(targetEmailsRaw);
+      if (targets.indexOf(memberSess.email) < 0) {
+        recordFail(2, 403, "notEligible", "Voucher tidak berlaku untuk akun ini", 0);
+        continue;
+      }
+    }
+
+    const exp = cellToExpiresAt((v && v.expires_at) || (a && a.expires_at) || "");
+    if (exp && isVoucherExpiredWib(exp, nowMs)) {
+      recordFail(3, 400, "expired", "Voucher sudah kedaluwarsa", 0);
+      continue;
+    }
+
+    const rawPerUser =
+      v && v.per_user_limit !== "" && v.per_user_limit !== undefined
+        ? v.per_user_limit
+        : a && a.per_user_limit;
+    const perUserLimit =
+      rawPerUser === "" || rawPerUser === null || rawPerUser === undefined
+        ? 1
+        : Math.max(0, Number(rawPerUser) || 0);
+    if (perUserLimit > 0) {
+      const userCount = countCustomerRedemptions(redemptions, code, custPhone, custEmail);
+      if (userCount >= perUserLimit) {
+        recordFail(5, 409, "alreadyUsed", "Voucher sudah pernah Anda gunakan", 0);
+        continue;
+      }
+    }
+
+    const minOrder = Math.max(0, Number(v ? v.min_order : a && a.min_order) || 0);
+    if (subtotal < minOrder) {
+      recordFail(6, 400, "minOrder", "Minimal belanja untuk voucher ini adalah Rp " + minOrder, minOrder);
+      continue;
+    }
+
+    const calcSource = v || a;
+    const d = computeVoucherDiscount(calcSource, subtotal);
+    if (d <= 0) {
+      recordFail(1, 400, "notFound", "Voucher tidak memiliki nilai diskon valid", 0);
+      continue;
+    }
+
+    eligibleCount++;
+    if (eligibleCount === 1) {
+      eligibleMatch = entry;
+      eligibleDiscount = d;
+    }
+  }
+
+  if (eligibleCount > 1) {
+    logInternalError("voucherConflict", new Error("Duplicate active voucher code: " + code));
+    return {
+      ok: false,
+      httpCode: 409,
+      reason: "conflict",
+      message: "Konflik konfigurasi voucher, silakan hubungi admin",
+    };
+  }
+  if (eligibleCount === 0 || !eligibleMatch) {
+    return {
+      ok: false,
+      httpCode: failCode,
+      reason: failReason,
+      message: failMessage,
+      min_order: failMinOrder,
+    };
+  }
+
+  return {
+    ok: true,
+    code: code,
+    discount_idr: eligibleDiscount,
+    voucher: eligibleMatch.voucher,
+    announcement: eligibleMatch.ann,
+    allVouchers: vouchers,
+    allAnnouncements: anns,
+    allRedemptions: redemptions,
+  };
 }
 
 function checkVoucherConflict(rows, candidate, excludeId) {
@@ -1202,8 +1787,15 @@ function validateAnnouncementFields(body, existing) {
     .toUpperCase();
   let discountType = "fixed";
   let discountValue = 0;
+  let maxDiscount = 0;
   let minOrder = 0;
+  let maxUses = 0;
+  let usedCount = existing ? Math.max(0, Number(existing.used_count) || 0) : 0;
+  let perUserLimit = 0;
   let expiresAt = "";
+  let terms = String(body.terms !== undefined ? body.terms : (existing && existing.terms) || "")
+    .trim()
+    .slice(0, 1500);
 
   if (voucherCode) {
     if (!/^[A-Z0-9]{3,24}$/.test(voucherCode)) {
@@ -1224,24 +1816,60 @@ function validateAnnouncementFields(body, existing) {
     if (discountType === "percent" && dv > 100) return { error: "Diskon persen maksimal 100%" };
     discountValue = dv;
 
+    const md = toStrictInt(
+      body.max_discount !== undefined ? body.max_discount : (existing && existing.max_discount) || 0
+    );
+    if (md === null || md < 0) return { error: "Maksimal diskon harus bilangan bulat >= 0" };
+    maxDiscount = md;
+
     const mo = toStrictInt(
       body.min_order !== undefined ? body.min_order : (existing && existing.min_order) || 0
     );
     if (mo === null || mo < 0) return { error: "Minimal belanja harus bilangan bulat >= 0" };
     minOrder = mo;
+
+    const mu = toStrictInt(
+      body.max_uses !== undefined ? body.max_uses : (existing && existing.max_uses) || 0
+    );
+    if (mu === null || mu < 0) return { error: "Kuota total harus bilangan bulat >= 0" };
+    maxUses = mu;
+
+    const rawPerUser =
+      body.per_user_limit !== undefined
+        ? body.per_user_limit
+        : existing && existing.per_user_limit !== "" && existing.per_user_limit !== undefined
+          ? existing.per_user_limit
+          : 1;
+    const pul = toStrictInt(rawPerUser);
+    if (pul === null || pul < 0) return { error: "Batas per pelanggan harus bilangan bulat >= 0" };
+    perUserLimit = pul;
   }
 
-  const rawExp = cellToYmd(
+  const rawExp = cellToExpiresAt(
     body.expires_at !== undefined ? body.expires_at : (existing && existing.expires_at) || ""
   );
   if (rawExp) {
-    const validExp = validateDateYmd(rawExp);
-    if (!validExp) return { error: "Format tanggal kedaluwarsa harus YYYY-MM-DD" };
+    const validExp = validateExpiresAtWib(rawExp);
+    if (!validExp) return { error: "Format kedaluwarsa harus YYYY-MM-DD atau YYYY-MM-DD HH:mm" };
     expiresAt = validExp;
   }
 
   const active =
     body.active !== undefined ? toBool(body.active, true) : existing ? toBool(existing.active, true) : true;
+
+  const voucherStatus = voucherCode
+    ? resolveVoucherEffectiveStatus(
+        {
+          active: active,
+          expires_at: expiresAt,
+          max_uses: maxUses,
+          used_count: usedCount,
+        },
+        Date.now()
+      )
+    : active
+      ? "Aktif"
+      : "Nonaktif";
 
   return {
     value: {
@@ -1253,8 +1881,14 @@ function validateAnnouncementFields(body, existing) {
       voucher_code: voucherCode,
       discount_type: discountType,
       discount_value: discountValue,
+      max_discount: maxDiscount,
       min_order: minOrder,
+      max_uses: maxUses,
+      used_count: usedCount,
+      per_user_limit: perUserLimit,
       expires_at: expiresAt,
+      terms: terms,
+      voucher_status: voucherStatus,
       active: active,
     },
   };
@@ -1489,8 +2123,14 @@ function doPost(e) {
           voucher_code: "WELCOME5K",
           discount_type: "fixed",
           discount_value: 5000,
+          max_discount: 5000,
           min_order: 15000,
+          max_uses: 1,
+          used_count: 0,
+          per_user_limit: 1,
           expires_at: expDate,
+          terms: "Berlaku 1x untuk akun member baru.\nMinimal belanja Rp 15.000.\nTidak dapat digabung dengan promo lain.",
+          voucher_status: "Aktif",
           active: true,
           created_at: nowIso,
           created_by: "system",
@@ -1499,10 +2139,17 @@ function doPost(e) {
           welcomeAnn.message = "Terima kasih sudah bergabung di Chicken LessFille Solo!";
           welcomeAnn.voucher_code = "";
           welcomeAnn.discount_value = 0;
+          welcomeAnn.max_discount = 0;
           welcomeAnn.min_order = 0;
+          welcomeAnn.max_uses = 0;
+          welcomeAnn.per_user_limit = 0;
+          welcomeAnn.terms = "";
         }
         anns.unshift(welcomeAnn);
         writeAllRows(ss, "Announcements", anns);
+        if (welcomeAnn.voucher_code) {
+          syncVoucherRowFromAnnouncement(ss, welcomeAnn, "");
+        }
         appendAudit(ss, email, "CREATE", "Users:" + user.id, "SUCCESS", "Registrasi member");
 
         const sess = issueSession("member", email, "member");
@@ -1673,14 +2320,89 @@ function doPost(e) {
     if (endpoint === "/announcements" && method === "GET") {
       const memberSess = token ? verifySession(ss, token, "member") : null;
       const memberEmail = memberSess ? memberSess.email : null;
-      const todayYmd = todayJakartaYmd();
+      const custPhone = body.phone ? normalizePhone(body.phone) : "";
+      const nowMs = Date.now();
       const rows = readRows(ss, "Announcements");
-      const items = rows
-        .filter(function (a) {
-          return isAnnouncementEligibleFor(a, memberEmail, todayYmd);
-        })
-        .map(sanitizeAnnouncementPublic);
+      const vouchers = readRows(ss, "Vouchers");
+      const redemptions = readRows(ss, "VoucherRedemptions");
+      const items = [];
+      for (let i = 0; i < rows.length; i++) {
+        const a = rows[i];
+        const vRow = findVoucherRowForAnnouncement(vouchers, a);
+        if (!isAnnouncementEligibleFor(a, memberEmail, nowMs, vRow, redemptions, custPhone)) {
+          continue;
+        }
+        items.push(sanitizeAnnouncementPublic(a, vRow));
+      }
       return ok({ items: items });
+    }
+
+    if (endpoint === "/vouchers" && method === "GET") {
+      const memberSess = token ? verifySession(ss, token, "member") : null;
+      const memberEmail = memberSess ? memberSess.email : null;
+      const custPhone = body.phone ? normalizePhone(body.phone) : "";
+      const nowMs = Date.now();
+      const vouchers = readRows(ss, "Vouchers");
+      const redemptions = readRows(ss, "VoucherRedemptions");
+      const items = vouchers
+        .filter(function (v) {
+          const eff = resolveVoucherEffectiveStatus(v, nowMs);
+          if (eff !== "Aktif") return false;
+          const aud = String(v.audience || "all").toLowerCase();
+          if (aud === "specific") {
+            if (!memberEmail) return false;
+            const targets = parseTargetEmailList(v.target_emails);
+            if (targets.indexOf(memberEmail.toLowerCase()) < 0) return false;
+          }
+          const rawPerUser = v.per_user_limit;
+          const perUserLimit =
+            rawPerUser === "" || rawPerUser === null || rawPerUser === undefined
+              ? 1
+              : Math.max(0, Number(rawPerUser) || 0);
+          if (perUserLimit > 0) {
+            const usedByCust = countCustomerRedemptions(redemptions, v.code, custPhone, memberEmail);
+            if (usedByCust >= perUserLimit) return false;
+          }
+          return true;
+        })
+        .map(formatVoucherOut);
+      return ok({ items: items });
+    }
+
+    if (endpoint === "/vouchers/validate" && method === "POST") {
+      const memberSess = token ? verifySession(ss, token, "member") : null;
+      const code = String(body.code || body.voucher_code || "").trim().toUpperCase();
+      const subtotal = Math.max(0, Number(body.subtotal) || 0);
+      const custPhone = body.phone ? normalizePhone(body.phone) || "" : "";
+      const custEmail = memberSess
+        ? memberSess.email
+        : body.email
+          ? validateEmail(body.email) || ""
+          : "";
+      return withLock(function () {
+        const res = evaluateVoucherServer(ss, {
+          code: code,
+          subtotal: subtotal,
+          memberSess: memberSess,
+          custPhone: custPhone,
+          custEmail: custEmail,
+        });
+        if (!res.ok) {
+          return fail(res.httpCode, res.message, {
+            reason: res.reason,
+            min_order: res.min_order || 0,
+          });
+        }
+        const vOut = res.voucher
+          ? formatVoucherOut(res.voucher)
+          : formatVoucherOut(buildVoucherRowFromAnnouncement(res.announcement, null));
+        return ok({
+          valid: true,
+          voucher_code: res.code,
+          discount_idr: res.discount_idr,
+          voucher: vOut,
+        });
+      });
     }
 
     if (endpoint === "/transactions" && method === "POST") {
@@ -1836,78 +2558,23 @@ function doPost(e) {
 
         let discountIdr = 0;
         let appliedVoucher = "";
+        let voucherEval = null;
         if (voucherCodeInput) {
-          const todayYmd = todayJakartaYmd();
-          const anns = readRows(ss, "Announcements");
-          const matchedCode = anns.filter(function (a) {
-            return String(a.voucher_code || "").trim().toUpperCase() === voucherCodeInput;
+          voucherEval = evaluateVoucherServer(ss, {
+            code: voucherCodeInput,
+            subtotal: subtotal,
+            memberSess: memberSess,
+            custPhone: custPhone,
+            custEmail: custEmail,
           });
-          if (matchedCode.length === 0) {
-            return fail(400, "Kode voucher tidak ditemukan");
+          if (!voucherEval.ok) {
+            return fail(voucherEval.httpCode, voucherEval.message, {
+              reason: voucherEval.reason,
+              min_order: voucherEval.min_order || 0,
+            });
           }
-
-          let eligibleCount = 0;
-          let eligibleDiscount = 0;
-          let failPriority = 0;
-          let failCode = 400;
-          let failReason = "Voucher tidak berlaku";
-
-          function recordVoucherFail(priority, code, reason) {
-            if (priority > failPriority) {
-              failPriority = priority;
-              failCode = code;
-              failReason = reason;
-            }
-          }
-
-          for (let i = 0; i < matchedCode.length; i++) {
-            const a = matchedCode[i];
-            if (!toBool(a.active, false)) {
-              recordVoucherFail(1, 400, "Voucher tidak aktif");
-              continue;
-            }
-            const aud = String(a.audience || "all").trim().toLowerCase();
-            if (aud === "specific") {
-              if (!memberSess) {
-                recordVoucherFail(2, 403, "Voucher khusus member, silakan masuk terlebih dahulu");
-                continue;
-              }
-              const targets = parseTargetEmailList(a.target_emails);
-              if (targets.indexOf(memberSess.email) < 0) {
-                recordVoucherFail(2, 403, "Voucher tidak berlaku untuk akun ini");
-                continue;
-              }
-            }
-            const exp = cellToYmd(a.expires_at);
-            if (exp && exp < todayYmd) {
-              recordVoucherFail(3, 400, "Voucher sudah kedaluwarsa");
-              continue;
-            }
-            const minOrder = Math.max(0, Number(a.min_order) || 0);
-            if (subtotal < minOrder) {
-              recordVoucherFail(4, 400, "Minimal belanja untuk voucher ini adalah Rp " + minOrder);
-              continue;
-            }
-            const d = computeVoucherDiscount(a, subtotal);
-            if (d <= 0) {
-              recordVoucherFail(1, 400, "Voucher tidak memiliki nilai diskon valid");
-              continue;
-            }
-            eligibleCount++;
-            if (eligibleCount === 1) {
-              eligibleDiscount = d;
-            }
-          }
-
-          if (eligibleCount > 1) {
-            logInternalError("voucherConflict", new Error("Duplicate active voucher code: " + voucherCodeInput));
-            return fail(409, "Konflik konfigurasi voucher, silakan hubungi admin");
-          }
-          if (eligibleCount === 0) {
-            return fail(failCode, failReason);
-          }
-          discountIdr = eligibleDiscount;
-          appliedVoucher = voucherCodeInput;
+          discountIdr = voucherEval.discount_idr;
+          appliedVoucher = voucherEval.code;
         }
 
         const amount = Math.max(0, subtotal - discountIdr);
@@ -1952,6 +2619,49 @@ function doPost(e) {
         const txRows = readRows(ss, "Transactions");
         txRows.unshift(tx);
         writeAllRows(ss, "Transactions", txRows);
+
+        // Atomic voucher usage increment + VoucherRedemptions log inside the same ScriptLock
+        if (appliedVoucher && voucherEval) {
+          const allVouchers = voucherEval.allVouchers || readRows(ss, "Vouchers");
+          const allAnns = voucherEval.allAnnouncements || readRows(ss, "Announcements");
+          const allRedemptions = voucherEval.allRedemptions || readRows(ss, "VoucherRedemptions");
+
+          let vRow = voucherEval.voucher;
+          if (!vRow && voucherEval.announcement) {
+            vRow = buildVoucherRowFromAnnouncement(voucherEval.announcement, null);
+            allVouchers.unshift(vRow);
+          }
+
+          if (vRow) {
+            const nextUsed = Math.max(0, Number(vRow.used_count) || 0) + 1;
+            const maxUses = Math.max(0, Number(vRow.max_uses) || 0);
+            vRow.used_count = nextUsed;
+            vRow.updated_at = nowIso;
+            if (maxUses > 0 && nextUsed >= maxUses) {
+              vRow.status = "Habis";
+            }
+            writeAllRows(ss, "Vouchers", allVouchers);
+
+            if (voucherEval.announcement) {
+              voucherEval.announcement.used_count = nextUsed;
+              if (maxUses > 0 && nextUsed >= maxUses) {
+                voucherEval.announcement.voucher_status = "Habis";
+                voucherEval.announcement.active = false;
+              }
+              writeAllRows(ss, "Announcements", allAnns);
+            }
+          }
+
+          const customerKey = buildCustomerKey(custPhone, custEmail);
+          allRedemptions.unshift({
+            id: uniqueId("VRD"),
+            voucher_code: appliedVoucher,
+            order_id: tx.id,
+            customer_key: customerKey || custPhone || custEmail || custName,
+            redeemed_at: nowIso,
+          });
+          writeAllRows(ss, "VoucherRedemptions", allRedemptions);
+        }
         appendAudit(
           ss,
           custEmail || custName,
@@ -2536,7 +3246,18 @@ function doPost(e) {
     /* ---- Admin Announcements & Vouchers (GET Owner & Staff; Write Owner Only) ---- */
 
     if (endpoint === "/admin/announcements" && method === "GET") {
-      return ok({ items: readRows(ss, "Announcements").map(formatAnnouncementAdminOut) });
+      const anns = readRows(ss, "Announcements");
+      const vouchers = readRows(ss, "Vouchers");
+      return ok({
+        items: anns.map(function (a) {
+          return formatAnnouncementAdminOut(a, findVoucherRowForAnnouncement(vouchers, a));
+        }),
+      });
+    }
+
+    if (endpoint === "/admin/vouchers" && method === "GET") {
+      const vouchers = readRows(ss, "Vouchers");
+      return ok({ items: vouchers.map(formatVoucherOut) });
     }
 
     if (endpoint === "/announcements" && method === "POST") {
@@ -2559,8 +3280,9 @@ function doPost(e) {
         );
         rows.unshift(item);
         writeAllRows(ss, "Announcements", rows);
+        const syncedVoucher = syncVoucherRowFromAnnouncement(ss, item, "");
         appendAudit(ss, adminSess.email, "CREATE", "Announcements:" + item.id, "SUCCESS", item.title);
-        return ok({ item: formatAnnouncementAdminOut(item) });
+        return ok({ item: formatAnnouncementAdminOut(item, syncedVoucher) });
       });
     }
 
@@ -2573,6 +3295,7 @@ function doPost(e) {
           const rows = readRows(ss, "Announcements");
           const idx = rows.findIndex(function (r) { return String(r.id) === id; });
           if (idx < 0) return fail(404, "Pengumuman tidak ditemukan");
+          const prevCode = String(rows[idx].voucher_code || "").trim().toUpperCase();
           const v = validateAnnouncementFields(body, rows[idx]);
           if (v.error) return fail(400, v.error);
           if (checkVoucherConflict(rows, v.value, id)) {
@@ -2580,8 +3303,9 @@ function doPost(e) {
           }
           rows[idx] = Object.assign({}, rows[idx], v.value, { id: id });
           writeAllRows(ss, "Announcements", rows);
+          const syncedVoucher = syncVoucherRowFromAnnouncement(ss, rows[idx], prevCode);
           appendAudit(ss, adminSess.email, "UPDATE", "Announcements:" + id, "SUCCESS", rows[idx].title);
-          return ok({ item: formatAnnouncementAdminOut(rows[idx]) });
+          return ok({ item: formatAnnouncementAdminOut(rows[idx], syncedVoucher) });
         });
       }
       if (method === "DELETE") {
@@ -2589,8 +3313,14 @@ function doPost(e) {
           const rows = readRows(ss, "Announcements");
           const idx = rows.findIndex(function (r) { return String(r.id) === id; });
           if (idx < 0) return fail(404, "Pengumuman tidak ditemukan");
+          const removed = rows[idx];
           rows.splice(idx, 1);
           writeAllRows(ss, "Announcements", rows);
+          syncVoucherRowFromAnnouncement(
+            ss,
+            { id: id, voucher_code: "" },
+            String(removed.voucher_code || "").trim().toUpperCase()
+          );
           appendAudit(ss, adminSess.email, "DELETE", "Announcements:" + id, "SUCCESS", id);
           return ok({});
         });
@@ -2654,7 +3384,12 @@ function doPost(e) {
         } else if (s === "Schedules") {
           dump[s] = readRows(ss, s).map(formatScheduleOut);
         } else if (s === "Announcements") {
-          dump[s] = readRows(ss, s).map(formatAnnouncementAdminOut);
+          const vRows = readRows(ss, "Vouchers");
+          dump[s] = readRows(ss, s).map(function (a) {
+            return formatAnnouncementAdminOut(a, findVoucherRowForAnnouncement(vRows, a));
+          });
+        } else if (s === "Vouchers") {
+          dump[s] = readRows(ss, s).map(formatVoucherOut);
         } else if (s === "Transactions") {
           dump[s] = readRows(ss, s).map(formatTransactionOut);
         } else if (s === "AuditLog") {

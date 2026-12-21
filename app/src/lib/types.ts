@@ -102,6 +102,7 @@ export type AnnouncementCategory =
 
 export type AnnouncementAudience = 'all' | 'specific';
 export type DiscountType = 'fixed' | 'percent';
+export type VoucherStatus = 'Aktif' | 'Nonaktif' | 'Kadaluarsa' | 'Habis';
 
 export interface AnnouncementItem {
   id: string;
@@ -113,8 +114,14 @@ export interface AnnouncementItem {
   voucher_code: string;
   discount_type: DiscountType;
   discount_value: number;
+  max_discount?: number;
   min_order: number;
+  max_uses?: number;
+  used_count?: number;
+  per_user_limit?: number;
   expires_at: string;
+  terms?: string;
+  voucher_status?: VoucherStatus;
   active: boolean;
   created_at: string;
   created_by?: string;

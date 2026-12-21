@@ -1,4 +1,4 @@
-import type { AnnouncementItem } from './types';
+import type { AnnouncementItem, VoucherStatus } from './types';
 
 export const UPGRADE_COMBO_PRICE_IDR = 4000;
 
@@ -153,16 +153,215 @@ export function isUpgradeEligibleCategory(category: string): boolean {
 }
 
 export function computeVoucherDiscount(
-  ann: Pick<AnnouncementItem, 'discount_type' | 'discount_value'>,
+  ann: Pick<AnnouncementItem, 'discount_type' | 'discount_value' | 'max_discount'>,
   subtotal: number,
 ): number {
   const dVal = Math.max(0, Number(ann.discount_value) || 0);
   if (dVal <= 0 || subtotal <= 0) return 0;
   if (ann.discount_type === 'percent') {
     const pct = Math.min(100, Math.max(0, dVal));
-    return Math.min(subtotal, Math.floor((subtotal * pct) / 100));
+    let raw = Math.floor((subtotal * pct) / 100);
+    const maxDisc = Math.max(0, Number(ann.max_discount) || 0);
+    if (maxDisc > 0) {
+      raw = Math.min(raw, maxDisc);
+    }
+    return Math.min(subtotal, raw);
   }
   return Math.min(subtotal, dVal);
+}
+
+/**
+ * Parses voucher expires_at in Asia/Jakarta (WIB) time.
+ * Supports "YYYY-MM-DD" (valid until 23:59:59 WIB), "YYYY-MM-DD HH:mm" / "YYYY-MM-DDTHH:mm", or ISO-8601.
+ */
+export function parseExpiresAtWibMs(raw: string | null | undefined): number | null {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const ms = Date.parse(`${s}T23:59:59+07:00`);
+    return Number.isNaN(ms) ? null : ms;
+  }
+  const dtMatch = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(s);
+  if (dtMatch) {
+    const sec = dtMatch[4] ?? '59';
+    const ms = Date.parse(`${dtMatch[1]}T${dtMatch[2]}:${dtMatch[3]}:${sec}+07:00`);
+    return Number.isNaN(ms) ? null : ms;
+  }
+  const isoMs = Date.parse(s);
+  return Number.isNaN(isoMs) ? null : isoMs;
+}
+
+export function isVoucherExpiredWib(
+  raw: string | null | undefined,
+  now: Date | number = Date.now(),
+): boolean {
+  const expMs = parseExpiresAtWibMs(raw);
+  if (expMs === null) return false;
+  const nowMs = typeof now === 'number' ? now : now.getTime();
+  return nowMs > expMs;
+}
+
+export function resolveVoucherStatus(
+  ann: Pick<
+    AnnouncementItem,
+    'active' | 'voucher_status' | 'expires_at' | 'max_uses' | 'used_count'
+  >,
+  now: Date | number = Date.now(),
+): VoucherStatus {
+  const raw = String(ann.voucher_status ?? '').trim().toLowerCase();
+  const maxUses = Math.max(0, Number(ann.max_uses) || 0);
+  const usedCount = Math.max(0, Number(ann.used_count) || 0);
+  if (raw === 'habis' || (maxUses > 0 && usedCount >= maxUses)) return 'Habis';
+  if (!ann.active || raw === 'nonaktif' || raw === 'inactive') return 'Nonaktif';
+  if (raw === 'kadaluarsa' || isVoucherExpiredWib(ann.expires_at, now)) return 'Kadaluarsa';
+  return 'Aktif';
+}
+
+export function formatVoucherExpiry(raw: string | null | undefined, locale: 'id' | 'en' = 'id'): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    return formatJakartaDate(s, locale);
+  }
+  const ms = parseExpiresAtWibMs(s);
+  if (ms === null) return s;
+  return `${formatJakartaDateTime(new Date(ms).toISOString(), locale)} WIB`;
+}
+
+export function formatVoucherHighlight(
+  discountType: 'fixed' | 'percent',
+  discountValue: number,
+): { main: string; suffix: string } {
+  const val = Math.max(0, Math.round(Number(discountValue) || 0));
+  if (discountType === 'percent') {
+    return { main: `${Math.min(100, val)}%`, suffix: 'OFF' };
+  }
+  if (val >= 1000 && val % 1000 === 0) {
+    return { main: `Rp${val / 1000}K`, suffix: 'OFF' };
+  }
+  return { main: formatIdr(val).replace(' ', ''), suffix: 'OFF' };
+}
+
+export type VoucherValidationError =
+  | 'notFound'
+  | 'expired'
+  | 'quotaExhausted'
+  | 'alreadyUsed'
+  | 'notEligible'
+  | 'minOrder';
+
+export interface VoucherEvaluationResult {
+  code: string;
+  discountIdr: number;
+  announcement: AnnouncementItem | null;
+  errorReason: VoucherValidationError | null;
+  minOrderRequired: number;
+}
+
+export function evaluateVoucherRules(
+  announcements: AnnouncementItem[],
+  opts: {
+    code: string;
+    subtotal: number;
+    isMemberSignedIn: boolean;
+    redeemedCodes?: ReadonlySet<string> | string[];
+    now?: Date | number;
+  },
+): VoucherEvaluationResult | null {
+  const code = String(opts.code ?? '').trim().toUpperCase();
+  if (!code) return null;
+
+  const redeemedSet = new Set(
+    Array.from(opts.redeemedCodes ?? [], (c) => c.trim().toUpperCase()),
+  );
+
+  if (redeemedSet.has(code)) {
+    return {
+      code,
+      discountIdr: 0,
+      announcement: null,
+      errorReason: 'alreadyUsed',
+      minOrderRequired: 0,
+    };
+  }
+
+  const matches = announcements.filter(
+    (a) => String(a.voucher_code ?? '').trim().toUpperCase() === code,
+  );
+  if (matches.length === 0) {
+    return {
+      code,
+      discountIdr: 0,
+      announcement: null,
+      errorReason: 'notFound',
+      minOrderRequired: 0,
+    };
+  }
+
+  const nowMs =
+    typeof opts.now === 'number' ? opts.now : opts.now ? opts.now.getTime() : Date.now();
+
+  for (const ann of matches) {
+    const maxUses = Math.max(0, Number(ann.max_uses) || 0);
+    const usedCount = Math.max(0, Number(ann.used_count) || 0);
+    if (
+      String(ann.voucher_status ?? '').toLowerCase() === 'habis' ||
+      (maxUses > 0 && usedCount >= maxUses)
+    ) {
+      return {
+        code,
+        discountIdr: 0,
+        announcement: ann,
+        errorReason: 'quotaExhausted',
+        minOrderRequired: 0,
+      };
+    }
+    if (!ann.active) continue;
+    if (isVoucherExpiredWib(ann.expires_at, nowMs)) {
+      return {
+        code,
+        discountIdr: 0,
+        announcement: ann,
+        errorReason: 'expired',
+        minOrderRequired: 0,
+      };
+    }
+    if (ann.audience === 'specific' && !opts.isMemberSignedIn) {
+      return {
+        code,
+        discountIdr: 0,
+        announcement: ann,
+        errorReason: 'notEligible',
+        minOrderRequired: 0,
+      };
+    }
+    const minOrder = Math.max(0, Number(ann.min_order) || 0);
+    if (opts.subtotal < minOrder) {
+      return {
+        code,
+        discountIdr: 0,
+        announcement: ann,
+        errorReason: 'minOrder',
+        minOrderRequired: minOrder,
+      };
+    }
+    const discountIdr = computeVoucherDiscount(ann, opts.subtotal);
+    return {
+      code,
+      discountIdr,
+      announcement: ann,
+      errorReason: null,
+      minOrderRequired: minOrder,
+    };
+  }
+
+  return {
+    code,
+    discountIdr: 0,
+    announcement: null,
+    errorReason: 'notFound',
+    minOrderRequired: 0,
+  };
 }
 
 export function menuImageSrc(code: string): string {

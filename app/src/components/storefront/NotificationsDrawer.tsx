@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bell, Copy, Sparkles, Ticket } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Bell, Sparkles } from 'lucide-react';
+import { VoucherTicketCard, pickTicketVariant } from '@/components/VoucherTicketCard';
 import { Badge, Button, EmptyState, SegmentedControl, Sheet, useToast } from '@/components/ui';
 import { useCartStore } from '@/lib/cart-store';
 import { formatIdr, formatJakartaDate } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
+import { AX_DURATION, AX_EASE } from '@/lib/motion-tokens';
 import type { AnnouncementCategory, AnnouncementItem } from '@/lib/types';
 
 export interface NotificationsDrawerProps {
@@ -39,7 +42,7 @@ export function NotificationsDrawer({
 }: NotificationsDrawerProps) {
   const { t, locale } = useI18n();
   const { pushToast } = useToast();
-  const { setVoucherCode } = useCartStore();
+  const { voucherCode, setVoucherCode } = useCartStore();
   const [tab, setTab] = useState<'all' | 'personal' | 'general'>('all');
 
   const personalCount = useMemo(
@@ -128,125 +131,102 @@ export function NotificationsDrawer({
           />
         ) : (
           <div className="flex flex-col gap-3">
-            {filtered.map((ann) => {
-              const isPersonal = Boolean(ann.is_personal || ann.audience === 'specific');
-              const discountText =
-                ann.discount_type === 'percent'
-                  ? `${ann.discount_value}%`
-                  : formatIdr(ann.discount_value);
+            <AnimatePresence initial={false}>
+              {filtered.map((ann, idx) => {
+                const isPersonal = Boolean(ann.is_personal || ann.audience === 'specific');
+                const discountText =
+                  ann.discount_type === 'percent'
+                    ? `${ann.discount_value}%`
+                    : formatIdr(ann.discount_value);
 
-              return (
-                <article
-                  key={ann.id}
-                  className="p-3.5 rounded-[var(--radius-container)] flex flex-col gap-2"
-                  style={{
-                    backgroundColor: 'var(--color-bg-card)',
-                    border: '1px solid var(--color-border-default)',
-                  }}
-                >
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <Badge tone={isPersonal ? 'sunflare' : 'accent'}>
-                        {isPersonal ? t('voucher.personalBadge') : t(categoryLabelKey(ann.category))}
-                      </Badge>
-                      {isPersonal ? (
-                        <Badge tone="neutral">{t(categoryLabelKey(ann.category))}</Badge>
-                      ) : null}
-                    </div>
-                    {ann.created_at ? (
-                      <span
-                        className="ax-tabular text-[11px]"
-                        style={{ color: 'var(--color-text-secondary)' }}
-                      >
-                        {formatJakartaDate(ann.created_at, locale)}
-                      </span>
-                    ) : null}
-                  </div>
-
-                  <h3
-                    className="text-[14px] font-bold m-0 leading-snug"
-                    style={{ color: 'var(--color-text-primary)' }}
+                return (
+                  <motion.div
+                    key={ann.id}
+                    layout
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.96, y: -6 }}
+                    transition={{
+                      duration: AX_DURATION.fastMax,
+                      ease: AX_EASE.standard,
+                    }}
                   >
-                    {ann.title}
-                  </h3>
-                  <p
-                    className="text-[13px] m-0 leading-relaxed whitespace-pre-line"
-                    style={{ color: 'var(--color-text-secondary)' }}
-                  >
-                    {ann.message}
-                  </p>
-
-                  {ann.voucher_code ? (
-                    <div
-                      className="mt-1 p-2.5 rounded-[var(--radius-element)] flex flex-col gap-2"
-                      style={{
-                        backgroundColor: 'var(--color-bg-muted)',
-                        border: '1px dashed var(--color-border-default)',
-                      }}
-                    >
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-1.5">
-                          <Ticket
-                            className="w-4 h-4 shrink-0"
-                            style={{ color: 'var(--color-text-accent)' }}
-                            aria-hidden="true"
-                          />
-                          <span
-                            className="font-mono text-[13px] font-bold tracking-wide"
-                            style={{ color: 'var(--color-text-primary)' }}
-                          >
-                            {ann.voucher_code}
-                          </span>
-                          <Badge tone="sunflare">-{discountText}</Badge>
-                        </div>
-                      </div>
-                      <div
-                        className="flex items-center gap-2 flex-wrap text-[11px]"
-                        style={{ color: 'var(--color-text-secondary)' }}
-                      >
-                        {ann.min_order > 0 ? (
-                          <span>
-                            {t('voucher.minOrderNote', { min: formatIdr(ann.min_order) })}
-                          </span>
-                        ) : null}
-                        {ann.expires_at ? (
-                          <span>
-                            · {t('voucher.expiresNote', { date: formatJakartaDate(ann.expires_at, locale) })}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          onClick={() => {
-                            setVoucherCode(ann.voucher_code);
+                    {ann.voucher_code ? (
+                      <div className="flex flex-col gap-2">
+                        <VoucherTicketCard
+                          voucher={ann}
+                          variant={pickTicketVariant(ann, idx)}
+                          compact
+                          applied={voucherCode === ann.voucher_code}
+                          onCopy={(code) => void handleCopyCode(code)}
+                          onApply={(code) => {
+                            setVoucherCode(code);
                             pushToast(
                               t('voucher.applied', {
-                                code: ann.voucher_code,
+                                code,
                                 discount: discountText,
                               }),
                               'success',
                             );
                             onClose();
                           }}
-                        >
-                          {t('voucher.useBtn')}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          leftIcon={<Copy className="w-3.5 h-3.5" aria-hidden="true" />}
-                          onClick={() => void handleCopyCode(ann.voucher_code)}
-                        >
-                          {t('voucher.copyBtn')}
-                        </Button>
+                        />
+                        {ann.message ? (
+                          <p
+                            className="text-[12px] m-0 px-1 leading-relaxed whitespace-pre-line"
+                            style={{ color: 'var(--color-text-secondary)' }}
+                          >
+                            {ann.message}
+                          </p>
+                        ) : null}
                       </div>
-                    </div>
-                  ) : null}
-                </article>
-              );
-            })}
+                    ) : (
+                      <article
+                        className="p-3.5 rounded-[var(--radius-container)] flex flex-col gap-2"
+                        style={{
+                          backgroundColor: 'var(--color-bg-card)',
+                          border: '1px solid var(--color-border-default)',
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <Badge tone={isPersonal ? 'sunflare' : 'accent'}>
+                              {isPersonal
+                                ? t('voucher.personalBadge')
+                                : t(categoryLabelKey(ann.category))}
+                            </Badge>
+                            {isPersonal ? (
+                              <Badge tone="neutral">{t(categoryLabelKey(ann.category))}</Badge>
+                            ) : null}
+                          </div>
+                          {ann.created_at ? (
+                            <span
+                              className="ax-tabular text-[11px]"
+                              style={{ color: 'var(--color-text-secondary)' }}
+                            >
+                              {formatJakartaDate(ann.created_at, locale)}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <h3
+                          className="text-[14px] font-bold m-0 leading-snug"
+                          style={{ color: 'var(--color-text-primary)' }}
+                        >
+                          {ann.title}
+                        </h3>
+                        <p
+                          className="text-[13px] m-0 leading-relaxed whitespace-pre-line"
+                          style={{ color: 'var(--color-text-secondary)' }}
+                        >
+                          {ann.message}
+                        </p>
+                      </article>
+                    )}
+                  </motion.div>
+                );
+              })}
+            </AnimatePresence>
           </div>
         )}
       </div>

@@ -53,7 +53,7 @@ for (const file of readdirSync(materialSrc)) {
   }
 }
 
-// 3. Brand assets (official logo + AI-generated hero banner, pre-optimized WebP)
+// 3. Brand assets (official logo + AI-generated hero banner + voucher line-art, pre-optimized WebP)
 const brandSrc = join(repoRoot, 'brand');
 const imgDst = join(publicDir, 'img');
 requireFile(join(brandSrc, 'lessfille-logo.jpg'));
@@ -61,6 +61,17 @@ requireFile(join(brandSrc, 'hero-banner.webp'));
 ensureDir(imgDst);
 copyFileSync(join(brandSrc, 'lessfille-logo.jpg'), join(imgDst, 'lessfille-logo.jpg'));
 copyFileSync(join(brandSrc, 'hero-banner.webp'), join(imgDst, 'hero-banner.webp'));
+
+const voucherSrc = join(brandSrc, 'vouchers');
+const voucherDst = join(publicDir, 'assets', 'vouchers');
+if (existsSync(voucherSrc)) {
+  ensureDir(voucherDst);
+  for (const file of readdirSync(voucherSrc)) {
+    if (/\.(webp|png|svg)$/i.test(file)) {
+      copyFileSync(join(voucherSrc, file), join(voucherDst, file));
+    }
+  }
+}
 
 // 4. Self-hosted Plus Jakarta Sans (.woff2) so CSP font-src 'self' holds
 const fontSrc = join(

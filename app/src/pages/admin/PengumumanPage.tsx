@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Megaphone, Pencil, Plus, Search, Ticket, Trash2, X } from 'lucide-react';
+import { Megaphone, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { VoucherTicketCard, pickTicketVariant } from '@/components/VoucherTicketCard';
 import {
   Badge,
   Button,
@@ -15,11 +16,17 @@ import {
   Skeleton,
   Textarea,
   useToast,
+  type BadgeTone,
   type TableColumn,
 } from '@/components/ui';
 import { useAdminAuth } from '@/lib/admin-auth-context';
 import { ApiError, apiRequest } from '@/lib/api';
-import { formatIdr, formatJakartaDate, validateEmail } from '@/lib/format';
+import {
+  formatIdr,
+  formatVoucherExpiry,
+  resolveVoucherStatus,
+  validateEmail,
+} from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
 import { SWR_POLICIES, invalidateSwrKey, useSwrQuery } from '@/lib/swr';
 import type {
@@ -38,6 +45,30 @@ const CATEGORIES: AnnouncementCategory[] = [
   'maintenance',
   'milestone',
 ];
+
+function splitExpiresAt(raw: string): { date: string; time: string } {
+  const s = (raw || '').trim();
+  if (!s) return { date: '', time: '' };
+  const dateTimeMatch = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/.exec(s);
+  if (dateTimeMatch) {
+    return { date: dateTimeMatch[1], time: dateTimeMatch[2] };
+  }
+  const dateMatch = /^(\d{4}-\d{2}-\d{2})$/.exec(s);
+  if (dateMatch) {
+    return { date: dateMatch[1], time: '' };
+  }
+  return { date: '', time: '' };
+}
+
+function combineExpiresAt(date: string, time: string): string {
+  const d = date.trim();
+  if (!d) return '';
+  const tm = time.trim();
+  if (/^\d{2}:\d{2}$/.test(tm)) {
+    return `${d} ${tm}`;
+  }
+  return d;
+}
 
 function checkLocalVoucherConflict(
   allRows: AnnouncementItem[],
@@ -118,8 +149,13 @@ export default function PengumumanPage() {
   const [voucherCode, setVoucherCode] = useState('');
   const [discountType, setDiscountType] = useState<DiscountType>('fixed');
   const [discountValue, setDiscountValue] = useState('5000');
+  const [maxDiscount, setMaxDiscount] = useState('0');
   const [minOrder, setMinOrder] = useState('0');
-  const [expiresAt, setExpiresAt] = useState('');
+  const [maxUses, setMaxUses] = useState('0');
+  const [perUserLimit, setPerUserLimit] = useState('1');
+  const [expiresDate, setExpiresDate] = useState('');
+  const [expiresTime, setExpiresTime] = useState('');
+  const [terms, setTerms] = useState('');
   const [active, setActive] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -154,8 +190,13 @@ export default function PengumumanPage() {
     setVoucherCode('');
     setDiscountType('fixed');
     setDiscountValue('5000');
+    setMaxDiscount('0');
     setMinOrder('0');
-    setExpiresAt('');
+    setMaxUses('0');
+    setPerUserLimit('1');
+    setExpiresDate('');
+    setExpiresTime('');
+    setTerms('');
     setActive(true);
     setFormError(null);
     setModalOpen(true);
@@ -177,8 +218,16 @@ export default function PengumumanPage() {
     setVoucherCode(item.voucher_code || '');
     setDiscountType(item.discount_type || 'fixed');
     setDiscountValue(String(item.discount_value || 0));
+    setMaxDiscount(String(item.max_discount || 0));
     setMinOrder(String(item.min_order || 0));
-    setExpiresAt(item.expires_at || '');
+    setMaxUses(String(item.max_uses || 0));
+    setPerUserLimit(
+      String(item.per_user_limit === undefined ? 1 : item.per_user_limit),
+    );
+    const parsedExp = splitExpiresAt(item.expires_at || '');
+    setExpiresDate(parsedExp.date);
+    setExpiresTime(parsedExp.time);
+    setTerms(item.terms || '');
     setActive(item.active);
     setFormError(null);
     setModalOpen(true);
@@ -229,7 +278,11 @@ export default function PengumumanPage() {
 
     const cleanCode = voucherCode.trim().toUpperCase();
     let dVal = 0;
+    let maxDisc = 0;
     let minOrd = 0;
+    let mUses = 0;
+    let pUserLim = 1;
+
     if (cleanCode) {
       if (!/^[A-Z0-9]{3,24}$/.test(cleanCode)) {
         setFormError(t('admin.pengumuman.fieldVoucherCode'));
@@ -238,8 +291,23 @@ export default function PengumumanPage() {
       dVal = /^\d+$/.test(discountValue.trim())
         ? Number.parseInt(discountValue.trim(), 10)
         : 0;
+      maxDisc = /^\d+$/.test(maxDiscount.trim())
+        ? Number.parseInt(maxDiscount.trim(), 10)
+        : -1;
       minOrd = /^\d+$/.test(minOrder.trim()) ? Number.parseInt(minOrder.trim(), 10) : -1;
-      if (dVal <= 0 || (discountType === 'percent' && dVal > 100) || minOrd < 0) {
+      mUses = /^\d+$/.test(maxUses.trim()) ? Number.parseInt(maxUses.trim(), 10) : -1;
+      pUserLim = /^\d+$/.test(perUserLimit.trim())
+        ? Number.parseInt(perUserLimit.trim(), 10)
+        : -1;
+
+      if (
+        dVal <= 0 ||
+        (discountType === 'percent' && dVal > 100) ||
+        maxDisc < 0 ||
+        minOrd < 0 ||
+        mUses < 0 ||
+        pUserLim < 0
+      ) {
         setFormError(t('account.errRequired'));
         return;
       }
@@ -260,6 +328,8 @@ export default function PengumumanPage() {
       }
     }
 
+    const combinedExpires = combineExpiresAt(expiresDate, expiresTime);
+
     const payload = {
       title: title.trim(),
       message: message.trim(),
@@ -269,8 +339,12 @@ export default function PengumumanPage() {
       voucher_code: cleanCode,
       discount_type: discountType,
       discount_value: cleanCode ? dVal : 0,
+      max_discount: cleanCode ? maxDisc : 0,
       min_order: cleanCode ? minOrd : 0,
-      expires_at: expiresAt,
+      max_uses: cleanCode ? mUses : 0,
+      per_user_limit: cleanCode ? pUserLim : 1,
+      expires_at: combinedExpires,
+      terms: cleanCode ? terms.trim() : '',
       active,
     };
 
@@ -358,34 +432,87 @@ export default function PengumumanPage() {
     }
   };
 
+  const getStatusMeta = (row: AnnouncementItem): { label: string; tone: BadgeTone } => {
+    const effective = resolveVoucherStatus(row);
+    if (effective === 'Kadaluarsa') {
+      return { label: t('admin.pengumuman.statusExpired'), tone: 'warning' };
+    }
+    if (effective === 'Habis') {
+      return { label: t('admin.pengumuman.statusExhausted'), tone: 'danger' };
+    }
+    if (effective === 'Nonaktif') {
+      return { label: t('admin.jam.inactiveLabel'), tone: 'neutral' };
+    }
+    return { label: t('admin.jam.activeLabel'), tone: 'success' };
+  };
+
+  const renderUsageProgress = (row: AnnouncementItem) => {
+    if (!row.voucher_code) return '—';
+    const used = Number(row.used_count) || 0;
+    const max = Number(row.max_uses) || 0;
+    const perUser = row.per_user_limit === undefined ? 1 : Number(row.per_user_limit);
+    const pct = max > 0 ? Math.min(100, Math.round((used / max) * 100)) : 0;
+
+    return (
+      <div className="flex flex-col gap-1 min-w-[96px]">
+        <div className="ax-tabular text-[12px] font-bold">
+          {max > 0 ? `${used} / ${max}` : `${used} / ∞`}
+        </div>
+        {max > 0 ? (
+          <div
+            className="h-1.5 w-full rounded-full overflow-hidden"
+            style={{ backgroundColor: 'var(--color-bg-muted)' }}
+          >
+            <div
+              className="h-full rounded-full"
+              style={{
+                width: `${pct}%`,
+                backgroundColor:
+                  pct >= 100 ? 'var(--color-error)' : 'var(--color-accent)',
+              }}
+            />
+          </div>
+        ) : null}
+        <div className="text-[10px]" style={{ color: 'var(--color-text-secondary)' }}>
+          {perUser > 0
+            ? t('voucher.singleUseNote', { limit: perUser })
+            : t('admin.pengumuman.unlimitedQuota')}
+        </div>
+      </div>
+    );
+  };
+
   const columns = useMemo<TableColumn<AnnouncementItem>[]>(
     () => [
       {
         key: 'title',
         header: t('admin.pengumuman.colTitle'),
         render: (r) => (
-          <div className="max-w-sm min-w-0">
+          <div className="max-w-xs min-w-0">
             <div className="font-bold truncate">{r.title}</div>
             <div className="text-[12px] truncate" style={{ color: 'var(--color-text-secondary)' }}>
               {r.message}
             </div>
+            {r.expires_at ? (
+              <div className="text-[11px] mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+                {t('voucher.expiresNote', { date: formatVoucherExpiry(r.expires_at, locale) })}
+              </div>
+            ) : null}
           </div>
         ),
-      },
-      {
-        key: 'category',
-        header: t('admin.pengumuman.colCategory'),
-        render: (r) => <Badge tone="neutral">{r.category}</Badge>,
       },
       {
         key: 'audience',
         header: t('admin.pengumuman.colAudience'),
         render: (r) => (
-          <Badge tone={r.audience === 'specific' ? 'sunflare' : 'accent'}>
-            {r.audience === 'specific'
-              ? t('admin.pengumuman.audSpecific')
-              : t('admin.pengumuman.audAll')}
-          </Badge>
+          <div className="flex flex-col items-start gap-1">
+            <Badge tone={r.audience === 'specific' ? 'sunflare' : 'accent'}>
+              {r.audience === 'specific'
+                ? t('admin.pengumuman.audSpecific')
+                : t('admin.pengumuman.audAll')}
+            </Badge>
+            <Badge tone="neutral">{r.category}</Badge>
+          </div>
         ),
       },
       {
@@ -393,48 +520,56 @@ export default function PengumumanPage() {
         header: t('admin.pengumuman.colVoucher'),
         render: (r) =>
           r.voucher_code ? (
-            <div className="flex items-center gap-1.5">
-              <span className="font-mono text-[12px] font-bold">{r.voucher_code}</span>
-              <Badge tone="sunflare">
-                -
-                {r.discount_type === 'percent'
-                  ? `${r.discount_value}%`
-                  : formatIdr(r.discount_value)}
-              </Badge>
+            <div className="flex flex-col items-start gap-1">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="font-mono text-[12px] font-bold">{r.voucher_code}</span>
+                <Badge tone="sunflare">
+                  -
+                  {r.discount_type === 'percent'
+                    ? `${r.discount_value}%`
+                    : formatIdr(r.discount_value)}
+                </Badge>
+              </div>
+              {r.min_order > 0 ? (
+                <span className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
+                  {t('voucher.minOrderNote', { min: formatIdr(r.min_order) })}
+                </span>
+              ) : null}
             </div>
           ) : (
             '—'
           ),
       },
       {
+        key: 'usage',
+        header: t('admin.pengumuman.colUsage'),
+        render: (r) => renderUsageProgress(r),
+      },
+      {
         key: 'active',
         header: t('admin.pengumuman.colActive'),
-        render: (r) =>
-          isOwner ? (
-            <button
-              type="button"
-              aria-pressed={r.active}
-              onClick={() => void handleToggleActive(r)}
-              className="min-h-[40px] px-2.5 rounded-[var(--radius-full)] text-[12px] font-bold cursor-pointer"
-              style={
-                r.active
-                  ? {
-                      backgroundColor: 'var(--color-success-muted)',
-                      color: 'var(--color-success)',
-                    }
-                  : {
-                      backgroundColor: 'var(--color-bg-muted)',
-                      color: 'var(--color-text-secondary)',
-                    }
-              }
-            >
-              {r.active ? t('admin.jam.activeLabel') : t('admin.jam.inactiveLabel')}
-            </button>
+        render: (r) => {
+          const st = getStatusMeta(r);
+          return isOwner ? (
+            <div className="flex flex-col items-start gap-1">
+              <Badge tone={st.tone}>{st.label}</Badge>
+              <button
+                type="button"
+                aria-pressed={r.active}
+                onClick={() => void handleToggleActive(r)}
+                className="min-h-[32px] px-2 rounded-[var(--radius-inner)] text-[11px] font-semibold cursor-pointer bg-transparent"
+                style={{
+                  border: '1px solid var(--color-border-default)',
+                  color: 'var(--color-text-secondary)',
+                }}
+              >
+                {r.active ? t('admin.jam.inactiveLabel') : t('admin.jam.activeLabel')}
+              </button>
+            </div>
           ) : (
-            <Badge tone={r.active ? 'success' : 'neutral'}>
-              {r.active ? t('admin.jam.activeLabel') : t('admin.jam.inactiveLabel')}
-            </Badge>
-          ),
+            <Badge tone={st.tone}>{st.label}</Badge>
+          );
+        },
       },
       {
         key: 'actions',
@@ -466,13 +601,45 @@ export default function PengumumanPage() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isOwner, t, announcements],
+    [isOwner, t, locale, announcements],
   );
 
-  const previewDiscountText =
-    discountType === 'percent'
-      ? `${Number.parseInt(discountValue, 10) || 0}%`
-      : formatIdr(Number.parseInt(discountValue, 10) || 0);
+  const previewVoucher = useMemo(
+    () => ({
+      title: title.trim() || t('voucher.giftLabel'),
+      message: message.trim(),
+      voucher_code: voucherCode.trim().toUpperCase(),
+      discount_type: discountType,
+      discount_value: Number.parseInt(discountValue, 10) || 0,
+      max_discount: Number.parseInt(maxDiscount, 10) || 0,
+      min_order: Number.parseInt(minOrder, 10) || 0,
+      max_uses: Number.parseInt(maxUses, 10) || 0,
+      used_count: editing?.used_count ?? 0,
+      per_user_limit:
+        perUserLimit.trim() === '' ? 1 : Number.parseInt(perUserLimit, 10) || 0,
+      expires_at: combineExpiresAt(expiresDate, expiresTime),
+      terms: terms.trim(),
+      audience,
+      is_personal: audience === 'specific',
+    }),
+    [
+      audience,
+      discountType,
+      discountValue,
+      editing?.used_count,
+      expiresDate,
+      expiresTime,
+      maxDiscount,
+      maxUses,
+      message,
+      minOrder,
+      perUserLimit,
+      t,
+      terms,
+      title,
+      voucherCode,
+    ],
+  );
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
@@ -543,54 +710,72 @@ export default function PengumumanPage() {
           columns={columns}
           rows={filtered}
           getRowKey={(r) => r.id}
-          renderMobileCard={(r) => (
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <Badge tone={r.audience === 'specific' ? 'sunflare' : 'accent'}>
-                  {r.audience === 'specific'
-                    ? t('admin.pengumuman.audSpecific')
-                    : t('admin.pengumuman.audAll')}
-                </Badge>
-                <Badge tone={r.active ? 'success' : 'neutral'}>
-                  {r.active ? t('admin.jam.activeLabel') : t('admin.jam.inactiveLabel')}
-                </Badge>
-              </div>
-              <div className="font-bold text-[14px] break-words">{r.title}</div>
-              <div className="text-[12px] break-words" style={{ color: 'var(--color-text-secondary)' }}>
-                {r.message}
-              </div>
-              {r.voucher_code ? (
-                <div className="flex items-center gap-1.5">
-                  <span className="font-mono text-[12px] font-bold">{r.voucher_code}</span>
-                  <Badge tone="sunflare">
-                    -
-                    {r.discount_type === 'percent'
-                      ? `${r.discount_value}%`
-                      : formatIdr(r.discount_value)}
+          renderMobileCard={(r) => {
+            const st = getStatusMeta(r);
+            return (
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <Badge tone={r.audience === 'specific' ? 'sunflare' : 'accent'}>
+                    {r.audience === 'specific'
+                      ? t('admin.pengumuman.audSpecific')
+                      : t('admin.pengumuman.audAll')}
                   </Badge>
+                  <Badge tone={st.tone}>{st.label}</Badge>
                 </div>
-              ) : null}
-              {isOwner ? (
-                <div className="flex items-center justify-end gap-2 pt-1.5 border-t border-[var(--color-border-subtle)]">
-                  <Button size="sm" variant="outline" onClick={() => void handleToggleActive(r)}>
-                    {r.active ? t('admin.jam.inactiveLabel') : t('admin.jam.activeLabel')}
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => openEdit(r)}>
-                    {t('common.edit')}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="subtle"
-                    aria-label={`${t('common.delete')} ${r.title}`}
-                    className="min-w-[40px]"
-                    onClick={() => setDeleteTarget(r)}
-                  >
-                    <Trash2 className="w-4 h-4" style={{ color: 'var(--color-error)' }} aria-hidden="true" />
-                  </Button>
+                <div className="font-bold text-[14px] break-words">{r.title}</div>
+                <div
+                  className="text-[12px] break-words"
+                  style={{ color: 'var(--color-text-secondary)' }}
+                >
+                  {r.message}
                 </div>
-              ) : null}
-            </div>
-          )}
+                {r.voucher_code ? (
+                  <div className="flex flex-col gap-1.5 pt-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-mono text-[12px] font-bold">{r.voucher_code}</span>
+                      <Badge tone="sunflare">
+                        -
+                        {r.discount_type === 'percent'
+                          ? `${r.discount_value}%`
+                          : formatIdr(r.discount_value)}
+                      </Badge>
+                    </div>
+                    {renderUsageProgress(r)}
+                  </div>
+                ) : null}
+                {r.expires_at ? (
+                  <div className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
+                    {t('voucher.expiresNote', {
+                      date: formatVoucherExpiry(r.expires_at, locale),
+                    })}
+                  </div>
+                ) : null}
+                {isOwner ? (
+                  <div className="flex items-center justify-end gap-2 pt-1.5 border-t border-[var(--color-border-subtle)]">
+                    <Button size="sm" variant="outline" onClick={() => void handleToggleActive(r)}>
+                      {r.active ? t('admin.jam.inactiveLabel') : t('admin.jam.activeLabel')}
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => openEdit(r)}>
+                      {t('common.edit')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="subtle"
+                      aria-label={`${t('common.delete')} ${r.title}`}
+                      className="min-w-[40px]"
+                      onClick={() => setDeleteTarget(r)}
+                    >
+                      <Trash2
+                        className="w-4 h-4"
+                        style={{ color: 'var(--color-error)' }}
+                        aria-hidden="true"
+                      />
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            );
+          }}
         />
       )}
 
@@ -625,7 +810,7 @@ export default function PengumumanPage() {
             {({ id }) => (
               <Textarea
                 id={id}
-                rows={3}
+                rows={2}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
               />
@@ -744,10 +929,10 @@ export default function PengumumanPage() {
           ) : null}
 
           <div
-            className="p-3 rounded-[var(--radius-element)] flex flex-col gap-3"
+            className="p-3.5 rounded-[var(--radius-element)] flex flex-col gap-3"
             style={{ backgroundColor: 'var(--color-bg-muted)' }}
           >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Field label={t('admin.pengumuman.fieldVoucherCode')}>
                 {({ id }) => (
                   <Input
@@ -766,8 +951,8 @@ export default function PengumumanPage() {
                 {({ id }) => (
                   <DatePickerInput
                     id={id}
-                    value={expiresAt}
-                    onChange={setExpiresAt}
+                    value={expiresDate}
+                    onChange={setExpiresDate}
                     placeholder="YYYY-MM-DD"
                     locale={locale}
                     prevMonthLabel={t('admin.jam.prevMonth')}
@@ -776,49 +961,114 @@ export default function PengumumanPage() {
                   />
                 )}
               </Field>
+
+              <Field label={t('admin.pengumuman.fieldExpiresTime')}>
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    type="time"
+                    value={expiresTime}
+                    disabled={!expiresDate}
+                    onChange={(e) => setExpiresTime(e.target.value)}
+                  />
+                )}
+              </Field>
             </div>
 
             {voucherCode.trim() ? (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <Field label={t('admin.pengumuman.fieldDiscountType')}>
-                  {({ id }) => (
-                    <Select
-                      id={id}
-                      value={discountType}
-                      onChange={(e) => setDiscountType(e.target.value as DiscountType)}
-                    >
-                      <option value="fixed">{t('admin.pengumuman.optFixed')}</option>
-                      <option value="percent">{t('admin.pengumuman.optPercent')}</option>
-                    </Select>
-                  )}
-                </Field>
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <Field label={t('admin.pengumuman.fieldDiscountType')}>
+                    {({ id }) => (
+                      <Select
+                        id={id}
+                        value={discountType}
+                        onChange={(e) => setDiscountType(e.target.value as DiscountType)}
+                      >
+                        <option value="fixed">{t('admin.pengumuman.optFixed')}</option>
+                        <option value="percent">{t('admin.pengumuman.optPercent')}</option>
+                      </Select>
+                    )}
+                  </Field>
 
-                <Field label={t('admin.pengumuman.fieldDiscountValue')}>
+                  <Field label={t('admin.pengumuman.fieldDiscountValue')}>
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        type="number"
+                        min={1}
+                        max={discountType === 'percent' ? 100 : undefined}
+                        value={discountValue}
+                        onChange={(e) => setDiscountValue(e.target.value)}
+                      />
+                    )}
+                  </Field>
+
+                  <Field label={t('admin.pengumuman.fieldMaxDiscount')}>
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        type="number"
+                        min={0}
+                        step={1000}
+                        value={maxDiscount}
+                        onChange={(e) => setMaxDiscount(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <Field label={t('admin.pengumuman.fieldMinOrder')}>
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        type="number"
+                        min={0}
+                        step={1000}
+                        value={minOrder}
+                        onChange={(e) => setMinOrder(e.target.value)}
+                      />
+                    )}
+                  </Field>
+
+                  <Field label={t('admin.pengumuman.fieldMaxUses')}>
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        type="number"
+                        min={0}
+                        value={maxUses}
+                        onChange={(e) => setMaxUses(e.target.value)}
+                      />
+                    )}
+                  </Field>
+
+                  <Field label={t('admin.pengumuman.fieldPerUserLimit')}>
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        type="number"
+                        min={0}
+                        value={perUserLimit}
+                        onChange={(e) => setPerUserLimit(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                </div>
+
+                <Field label={t('admin.pengumuman.fieldTerms')}>
                   {({ id }) => (
-                    <Input
+                    <Textarea
                       id={id}
-                      type="number"
-                      min={1}
-                      max={discountType === 'percent' ? 100 : undefined}
-                      value={discountValue}
-                      onChange={(e) => setDiscountValue(e.target.value)}
+                      rows={3}
+                      value={terms}
+                      onChange={(e) => setTerms(e.target.value)}
+                      placeholder={t('admin.pengumuman.termsPlaceholder')}
                     />
                   )}
                 </Field>
-
-                <Field label={t('admin.pengumuman.fieldMinOrder')}>
-                  {({ id }) => (
-                    <Input
-                      id={id}
-                      type="number"
-                      min={0}
-                      step={1000}
-                      value={minOrder}
-                      onChange={(e) => setMinOrder(e.target.value)}
-                    />
-                  )}
-                </Field>
-              </div>
+              </>
             ) : null}
           </div>
 
@@ -837,38 +1087,34 @@ export default function PengumumanPage() {
             <span className="text-[12px] font-bold" style={{ color: 'var(--color-text-secondary)' }}>
               {t('admin.pengumuman.previewTitle')}
             </span>
-            <div
-              className="p-3.5 rounded-[var(--radius-container)] flex flex-col gap-2"
-              style={{
-                backgroundColor: 'var(--color-bg-card)',
-                border: '1px solid var(--color-border-default)',
-              }}
-            >
-              <div className="flex items-center gap-1.5">
-                <Badge tone={audience === 'specific' ? 'sunflare' : 'accent'}>
-                  {audience === 'specific'
-                    ? t('voucher.personalBadge')
-                    : t('voucher.generalBadge')}
-                </Badge>
-                <Badge tone="neutral">{category}</Badge>
-              </div>
-              <div className="text-[14px] font-bold">{title.trim() || '—'}</div>
-              <div className="text-[12px]" style={{ color: 'var(--color-text-secondary)' }}>
-                {message.trim() || '—'}
-              </div>
-              {voucherCode.trim() ? (
-                <div className="flex items-center gap-2 pt-1">
-                  <Ticket className="w-4 h-4" style={{ color: 'var(--color-text-accent)' }} aria-hidden="true" />
-                  <span className="font-mono text-[13px] font-bold">{voucherCode.trim()}</span>
-                  <Badge tone="sunflare">-{previewDiscountText}</Badge>
-                  {expiresAt ? (
-                    <span className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
-                      · {formatJakartaDate(expiresAt, locale)}
-                    </span>
-                  ) : null}
+            {voucherCode.trim() ? (
+              <VoucherTicketCard
+                voucher={previewVoucher}
+                variant={pickTicketVariant(previewVoucher, 0)}
+                previewOnly
+              />
+            ) : (
+              <div
+                className="p-3.5 rounded-[var(--radius-container)] flex flex-col gap-2"
+                style={{
+                  backgroundColor: 'var(--color-bg-card)',
+                  border: '1px solid var(--color-border-default)',
+                }}
+              >
+                <div className="flex items-center gap-1.5">
+                  <Badge tone={audience === 'specific' ? 'sunflare' : 'accent'}>
+                    {audience === 'specific'
+                      ? t('voucher.personalBadge')
+                      : t('voucher.generalBadge')}
+                  </Badge>
+                  <Badge tone="neutral">{category}</Badge>
                 </div>
-              ) : null}
-            </div>
+                <div className="text-[14px] font-bold">{title.trim() || '—'}</div>
+                <div className="text-[12px]" style={{ color: 'var(--color-text-secondary)' }}>
+                  {message.trim() || '—'}
+                </div>
+              </div>
+            )}
           </div>
 
           {formError ? (

@@ -1,15 +1,19 @@
 import { useEffect, useId, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Ticket, X } from 'lucide-react';
+import { VoucherTicketCard, pickTicketVariant } from '@/components/VoucherTicketCard';
 import { Badge, Button, Input } from '@/components/ui';
-import { formatIdr, todayJakartaYmd } from '@/lib/format';
-import { useI18n } from '@/lib/i18n';
 import type { EvaluatedVoucher } from '@/lib/cart-store';
+import { formatIdr, resolveVoucherStatus } from '@/lib/format';
+import { useI18n } from '@/lib/i18n';
+import { AX_DURATION, AX_EASE } from '@/lib/motion-tokens';
 import type { AnnouncementItem } from '@/lib/types';
 
 export interface VoucherFieldProps {
   appliedCode: string;
   evaluated: EvaluatedVoucher | null;
   announcements: AnnouncementItem[];
+  compact?: boolean;
   onApplyCode: (code: string) => void;
   onRemoveCode: () => void;
 }
@@ -18,6 +22,7 @@ export function VoucherField({
   appliedCode,
   evaluated,
   announcements,
+  compact = false,
   onApplyCode,
   onRemoveCode,
 }: VoucherFieldProps) {
@@ -29,12 +34,8 @@ export function VoucherField({
     setDraft(appliedCode);
   }, [appliedCode]);
 
-  const today = todayJakartaYmd();
-  const eligibleChips = announcements.filter(
-    (a) =>
-      a.active &&
-      Boolean(a.voucher_code) &&
-      (!a.expires_at || a.expires_at >= today),
+  const eligibleVouchers = announcements.filter(
+    (a) => Boolean(a.voucher_code) && resolveVoucherStatus(a) === 'Aktif',
   );
 
   const triggerApply = () => {
@@ -47,6 +48,10 @@ export function VoucherField({
   if (evaluated && evaluated.errorReason) {
     if (evaluated.errorReason === 'expired') {
       errorMsg = t('voucher.expired');
+    } else if (evaluated.errorReason === 'quotaExhausted') {
+      errorMsg = t('voucher.quotaExhausted');
+    } else if (evaluated.errorReason === 'alreadyUsed') {
+      errorMsg = t('voucher.alreadyUsed');
     } else if (evaluated.errorReason === 'notEligible') {
       errorMsg = t('voucher.notEligible');
     } else if (evaluated.errorReason === 'minOrder') {
@@ -61,7 +66,7 @@ export function VoucherField({
 
   return (
     <div
-      className="rounded-[var(--radius-element)] p-3"
+      className="rounded-[var(--radius-element)] p-3 flex flex-col gap-2.5 min-w-0"
       style={{
         backgroundColor: 'var(--color-bg-muted)',
         border: '1px solid var(--color-border-subtle)',
@@ -69,7 +74,7 @@ export function VoucherField({
     >
       <label
         htmlFor={inputId}
-        className="flex items-center gap-1.5 text-[12px] font-bold mb-2"
+        className="flex items-center gap-1.5 text-[12px] font-bold"
         style={{ color: 'var(--color-text-primary)' }}
       >
         <Ticket className="w-3.5 h-3.5" style={{ color: 'var(--color-text-accent)' }} aria-hidden="true" />
@@ -102,7 +107,7 @@ export function VoucherField({
               setDraft('');
               onRemoveCode();
             }}
-            className="inline-flex items-center gap-1 min-h-[40px] min-w-[40px] px-2.5 rounded-[var(--radius-element)] text-[12px] font-semibold cursor-pointer"
+            className="ax-pressable inline-flex items-center gap-1 min-h-[40px] min-w-[40px] px-2.5 rounded-[var(--radius-element)] text-[12px] font-semibold cursor-pointer"
             style={{
               backgroundColor: 'var(--color-bg-muted)',
               color: 'var(--color-text-primary)',
@@ -141,7 +146,7 @@ export function VoucherField({
       )}
 
       {errorMsg ? (
-        <div className="mt-2 flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
           <p
             role="alert"
             className="text-[12px] font-medium m-0 flex-1 min-w-0"
@@ -156,7 +161,7 @@ export function VoucherField({
                 setDraft('');
                 onRemoveCode();
               }}
-              className="min-h-[40px] px-2.5 text-[12px] font-semibold underline cursor-pointer shrink-0"
+              className="min-h-[40px] px-2.5 text-[12px] font-semibold underline cursor-pointer shrink-0 bg-transparent border-0"
               style={{ color: 'var(--color-text-secondary)' }}
             >
               {t('voucher.removeBtn')}
@@ -165,28 +170,42 @@ export function VoucherField({
         </div>
       ) : null}
 
-      {eligibleChips.length > 0 && (!appliedCode || Boolean(errorMsg)) ? (
-        <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
-          <span className="text-[11px] font-medium" style={{ color: 'var(--color-text-secondary)' }}>
+      {eligibleVouchers.length > 0 && (!appliedCode || Boolean(errorMsg)) ? (
+        <div className="flex flex-col gap-2 pt-0.5 min-w-0">
+          <span
+            className="text-[11px] font-semibold"
+            style={{ color: 'var(--color-text-secondary)' }}
+          >
             {t('voucher.availableLabel')}
           </span>
-          {eligibleChips.slice(0, 3).map((ann) => (
-            <button
-              key={ann.id}
-              type="button"
-              onClick={() => {
-                setDraft(ann.voucher_code);
-                onApplyCode(ann.voucher_code);
-              }}
-              className="inline-flex items-center gap-1 min-h-[40px] md:min-h-[32px] px-2.5 rounded-[var(--radius-full)] text-[11px] font-bold cursor-pointer"
-              style={{
-                backgroundColor: 'var(--color-sunflare)',
-                color: 'var(--color-on-sunflare)',
-              }}
-            >
-              <span>{ann.voucher_code}</span>
-            </button>
-          ))}
+          <div className="flex flex-col gap-2 min-w-0">
+            <AnimatePresence initial={false}>
+              {eligibleVouchers.slice(0, 4).map((ann, idx) => (
+                <motion.div
+                  key={ann.id}
+                  layout
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.96, y: -4 }}
+                  transition={{
+                    duration: AX_DURATION.fastMax,
+                    ease: AX_EASE.standard,
+                  }}
+                >
+                  <VoucherTicketCard
+                    voucher={ann}
+                    variant={pickTicketVariant(ann, idx)}
+                    compact={compact}
+                    applied={appliedCode === ann.voucher_code && Boolean(evaluated && !evaluated.errorReason)}
+                    onApply={(code) => {
+                      setDraft(code);
+                      onApplyCode(code);
+                    }}
+                  />
+                </motion.div>
+              ))}
+            </AnimatePresence>
+          </div>
         </div>
       ) : null}
     </div>

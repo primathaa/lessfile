@@ -6,9 +6,13 @@ import {
   subscribeMemberSession,
 } from './auth';
 import { useCartStore } from './cart-store';
-import { isUpgradeEligibleCategory, normalizeMenuCode } from './format';
+import {
+  isUpgradeEligibleCategory,
+  normalizeMenuCode,
+  resolveVoucherStatus,
+} from './format';
 import { parseBusinessTxt, parseMenuTxt } from './menu-parser';
-import { SWR_POLICIES, useSwrQuery } from './swr';
+import { SWR_POLICIES, invalidateSwrKey, useSwrQuery } from './swr';
 import type {
   AnnouncementItem,
   MemberUser,
@@ -38,6 +42,8 @@ export interface StorefrontDataContextValue {
   settings: PublicSettings;
   isMaintenance: boolean;
   announcements: AnnouncementItem[];
+  redeemedVoucherCodes: ReadonlySet<string>;
+  markVoucherRedeemedOptimistic: (code: string) => void;
   refreshProducts: () => Promise<void>;
   refreshAnnouncements: () => Promise<void>;
   memberToken: string | null;
@@ -58,6 +64,34 @@ const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
 
 const StorefrontDataContext = createContext<StorefrontDataContextValue | null>(null);
 
+function redeemedStorageKey(memberToken: string | null): string {
+  return `lessfile_redeemed_vouchers_v1:${memberToken ? memberToken.slice(0, 12) : 'guest'}`;
+}
+
+function readRedeemedVoucherCodes(memberToken: string | null): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.sessionStorage.getItem(redeemedStorageKey(memberToken));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((c) => String(c ?? '').trim().toUpperCase())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function writeRedeemedVoucherCodes(memberToken: string | null, codes: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(redeemedStorageKey(memberToken), JSON.stringify(codes));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 function slugCategoryFromServer(categoryName: string): string {
   const upper = categoryName.toUpperCase();
   if (upper.includes('BURGER')) return 'burger';
@@ -77,6 +111,18 @@ export function StorefrontDataProvider({ children }: { children: React.ReactNode
 
   const [memberToken, setMemberToken] = useState<string | null>(
     () => readMemberSession()?.token ?? null,
+  );
+  const [redeemedList, setRedeemedList] = useState<string[]>(() =>
+    readRedeemedVoucherCodes(readMemberSession()?.token ?? null),
+  );
+
+  useEffect(() => {
+    setRedeemedList(readRedeemedVoucherCodes(memberToken));
+  }, [memberToken]);
+
+  const redeemedVoucherCodes = useMemo<ReadonlySet<string>>(
+    () => new Set(redeemedList),
+    [redeemedList],
   );
 
   useEffect(() => {
@@ -164,8 +210,14 @@ export function StorefrontDataProvider({ children }: { children: React.ReactNode
           code?: string;
           discount_type?: 'fixed' | 'percent';
           discount_value?: number;
+          max_discount?: number;
           min_order?: number;
+          max_uses?: number;
+          used_count?: number;
+          per_user_limit?: number;
           expires_at?: string;
+          terms?: string;
+          status?: AnnouncementItem['voucher_status'];
         } | null;
       }
       const res = await apiRequest<{ items: RawPublicAnnouncement[] }>('/announcements', {
@@ -177,6 +229,14 @@ export function StorefrontDataProvider({ children }: { children: React.ReactNode
       return list.map((raw): AnnouncementItem => {
         const v = raw.voucher;
         const audience = raw.audience === 'specific' ? 'specific' : 'all';
+        const maxDiscount = Number(v?.max_discount ?? raw.max_discount) || 0;
+        const maxUses = Number(v?.max_uses ?? raw.max_uses) || 0;
+        const usedCount = Number(v?.used_count ?? raw.used_count) || 0;
+        const rawPerUser = v?.per_user_limit ?? raw.per_user_limit;
+        const perUserLimit =
+          rawPerUser === undefined || rawPerUser === null || Number.isNaN(Number(rawPerUser))
+            ? 1
+            : Math.max(0, Number(rawPerUser));
         return {
           id: String(raw.id ?? ''),
           title: String(raw.title ?? ''),
@@ -189,8 +249,14 @@ export function StorefrontDataProvider({ children }: { children: React.ReactNode
           discount_type:
             (v?.discount_type ?? raw.discount_type) === 'percent' ? 'percent' : 'fixed',
           discount_value: Number(v?.discount_value ?? raw.discount_value) || 0,
+          max_discount: maxDiscount,
           min_order: Number(v?.min_order ?? raw.min_order) || 0,
+          max_uses: maxUses,
+          used_count: usedCount,
+          per_user_limit: perUserLimit,
           expires_at: String(v?.expires_at ?? raw.expires_at ?? ''),
+          terms: String(v?.terms ?? raw.terms ?? ''),
+          voucher_status: v?.status ?? raw.voucher_status,
           active: raw.active !== undefined ? Boolean(raw.active) : true,
           created_at: String(raw.created_at ?? ''),
           is_personal: Boolean(raw.is_personal || audience === 'specific'),
@@ -328,6 +394,40 @@ export function StorefrontDataProvider({ children }: { children: React.ReactNode
   const settings = settingsQuery.data ?? DEFAULT_PUBLIC_SETTINGS;
   const isMaintenance = String(settings.maintenance_mode).toLowerCase() === 'true';
 
+  const visibleAnnouncements = useMemo<AnnouncementItem[]>(() => {
+    const raw = announcementsQuery.data ?? [];
+    return raw.filter((ann) => {
+      if (!ann.voucher_code) return true;
+      const code = ann.voucher_code.trim().toUpperCase();
+      if (redeemedVoucherCodes.has(code)) return false;
+      if (resolveVoucherStatus(ann) !== 'Aktif') return false;
+      return true;
+    });
+  }, [announcementsQuery.data, redeemedVoucherCodes]);
+
+  const markVoucherRedeemedOptimistic = useCallback(
+    (code: string) => {
+      const clean = code.trim().toUpperCase();
+      if (!clean) return;
+      setRedeemedList((prev) => {
+        if (prev.includes(clean)) return prev;
+        const next = [...prev, clean];
+        writeRedeemedVoucherCodes(memberToken, next);
+        return next;
+      });
+      const current = announcementsQuery.data ?? [];
+      if (current.length > 0) {
+        announcementsQuery.mutate(
+          current.filter((a) => (a.voucher_code || '').trim().toUpperCase() !== clean),
+        );
+      }
+      if (announcementsKey) {
+        invalidateSwrKey(announcementsKey);
+      }
+    },
+    [announcementsKey, announcementsQuery, memberToken],
+  );
+
   const refreshProducts = useCallback(async () => {
     await productsQuery.refresh(true);
   }, [productsQuery]);
@@ -357,7 +457,9 @@ export function StorefrontDataProvider({ children }: { children: React.ReactNode
       reloadStatic: loadStaticFiles,
       settings,
       isMaintenance,
-      announcements: announcementsQuery.data ?? [],
+      announcements: visibleAnnouncements,
+      redeemedVoucherCodes,
+      markVoucherRedeemedOptimistic,
       refreshProducts,
       refreshAnnouncements,
       memberToken,
@@ -375,7 +477,9 @@ export function StorefrontDataProvider({ children }: { children: React.ReactNode
       loadStaticFiles,
       settings,
       isMaintenance,
-      announcementsQuery.data,
+      visibleAnnouncements,
+      redeemedVoucherCodes,
+      markVoucherRedeemedOptimistic,
       refreshProducts,
       refreshAnnouncements,
       memberToken,

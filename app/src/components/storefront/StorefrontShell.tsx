@@ -63,6 +63,7 @@ export function StorefrontShell({
     settings,
     isMaintenance,
     announcements,
+    redeemedVoucherCodes,
     memberToken,
     memberUser,
   } = useStorefrontData();
@@ -114,7 +115,7 @@ export function StorefrontShell({
   const showFloatingCart = totalQty > 0 && !cartSheetOpen && !isCartRoute;
   const floatingCartPresence = usePresence(showFloatingCart, 175);
 
-  const evaluated = evaluateVoucher(announcements, Boolean(memberToken));
+  const evaluated = evaluateVoucher(announcements, Boolean(memberToken), redeemedVoucherCodes);
   const discountIdr = evaluated && !evaluated.errorReason ? evaluated.discountIdr : 0;
   const finalTotal = Math.max(0, subtotal - discountIdr);
 

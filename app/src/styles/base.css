@@ -594,6 +594,92 @@ body {
   background-color: var(--color-bg-muted);
 }
 
+/* Astryx Voucher Ticket Card — true CSS mask-image semicircular notches (theme-transparent) */
+.ax-voucher-ticket-wrap {
+  filter: drop-shadow(0 2px 6px rgba(10, 19, 23, 0.08));
+}
+
+[data-astryx-colors='Dark'] .ax-voucher-ticket-wrap {
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.34));
+}
+
+.ax-voucher-ticket {
+  --ax-ticket-split: 74%;
+  --ax-ticket-notch: 9px;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 74%) minmax(0, 26%);
+  border-radius: var(--radius-container);
+  overflow: hidden;
+  -webkit-mask-image:
+    radial-gradient(
+      circle var(--ax-ticket-notch) at var(--ax-ticket-split) 0,
+      transparent calc(var(--ax-ticket-notch) - 0.5px),
+      #000 var(--ax-ticket-notch)
+    ),
+    radial-gradient(
+      circle var(--ax-ticket-notch) at var(--ax-ticket-split) 100%,
+      transparent calc(var(--ax-ticket-notch) - 0.5px),
+      #000 var(--ax-ticket-notch)
+    );
+  -webkit-mask-size: 100% 52%, 100% 52%;
+  -webkit-mask-position: 0 0, 0 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-image:
+    radial-gradient(
+      circle var(--ax-ticket-notch) at var(--ax-ticket-split) 0,
+      transparent calc(var(--ax-ticket-notch) - 0.5px),
+      #000 var(--ax-ticket-notch)
+    ),
+    radial-gradient(
+      circle var(--ax-ticket-notch) at var(--ax-ticket-split) 100%,
+      transparent calc(var(--ax-ticket-notch) - 0.5px),
+      #000 var(--ax-ticket-notch)
+    );
+  mask-size: 100% 52%, 100% 52%;
+  mask-position: 0 0, 0 100%;
+  mask-repeat: no-repeat;
+  transition:
+    transform var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard);
+}
+
+.ax-voucher-ticket-compact {
+  --ax-ticket-split: 70%;
+  --ax-ticket-notch: 7px;
+  grid-template-columns: minmax(0, 70%) minmax(0, 30%);
+}
+
+.ax-voucher-ticket-divider {
+  position: absolute;
+  top: calc(var(--ax-ticket-notch) + 2px);
+  bottom: calc(var(--ax-ticket-notch) + 2px);
+  left: var(--ax-ticket-split);
+  width: 0;
+  border-left: 1.5px dashed currentColor;
+  opacity: 0.32;
+  pointer-events: none;
+}
+
+.ax-voucher-art {
+  pointer-events: none;
+  user-select: none;
+  object-fit: contain;
+}
+
+.ax-voucher-art-light {
+  filter: none;
+}
+
+.ax-voucher-art-invert {
+  filter: brightness(0) invert(1);
+}
+
+[data-astryx-colors='Dark'] .ax-voucher-art-neutral {
+  filter: brightness(0) invert(1);
+  opacity: 0.9;
+}
+
 /* Reduced Motion — Astryx Standard:
    1) Mouse / trackpad: zero movement, instant final state (transform: none; transition: none;)
    2) Touch (pointer: coarse): zero movement, 200ms linear opacity cross-fade only */

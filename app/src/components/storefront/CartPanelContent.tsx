@@ -18,7 +18,8 @@ export interface CartPanelContentProps {
 export function CartPanelContent({ onNavigateToCart }: CartPanelContentProps) {
   const { t, tc } = useI18n();
   const navigate = useNavigate();
-  const { announcements, memberToken, allItems, isMaintenance } = useStorefrontData();
+  const { announcements, redeemedVoucherCodes, memberToken, allItems, isMaintenance } =
+    useStorefrontData();
   const {
     items,
     orderType,
@@ -34,7 +35,7 @@ export function CartPanelContent({ onNavigateToCart }: CartPanelContentProps) {
     evaluateVoucher,
   } = useCartStore();
 
-  const evaluated = evaluateVoucher(announcements, Boolean(memberToken));
+  const evaluated = evaluateVoucher(announcements, Boolean(memberToken), redeemedVoucherCodes);
   const discountIdr = evaluated && !evaluated.errorReason ? evaluated.discountIdr : 0;
   const finalTotal = Math.max(0, subtotal - discountIdr);
 
@@ -205,6 +206,7 @@ export function CartPanelContent({ onNavigateToCart }: CartPanelContentProps) {
             appliedCode={voucherCode}
             evaluated={evaluated}
             announcements={announcements}
+            compact
             onApplyCode={setVoucherCode}
             onRemoveCode={() => setVoucherCode('')}
           />

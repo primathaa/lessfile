@@ -109,10 +109,13 @@ export function CartPage() {
     settings,
     isMaintenance,
     announcements,
+    redeemedVoucherCodes,
+    markVoucherRedeemedOptimistic,
     allItems,
     memberToken,
     memberUser,
     refreshProducts,
+    refreshAnnouncements,
   } = useStorefrontData();
 
   const {
@@ -189,7 +192,7 @@ export function CartPage() {
     clientOrderIdRef.current = generateClientOrderId();
   }
 
-  const evaluated = evaluateVoucher(announcements, Boolean(memberToken));
+  const evaluated = evaluateVoucher(announcements, Boolean(memberToken), redeemedVoucherCodes);
   const discountIdr = evaluated && !evaluated.errorReason ? evaluated.discountIdr : 0;
   const finalTotal = Math.max(0, subtotal - discountIdr);
 
@@ -325,6 +328,7 @@ export function CartPage() {
 
       const waUrl = buildWhatsAppUrl(settings.whatsapp_admin, waMessage);
 
+      const redeemedCode = (tx.voucher_code || activeVoucher || '').trim().toUpperCase();
       setCompletedOrder({
         tx,
         waUrl,
@@ -332,6 +336,10 @@ export function CartPage() {
       });
       clearCart();
       clientOrderIdRef.current = generateClientOrderId();
+      if (redeemedCode) {
+        markVoucherRedeemedOptimistic(redeemedCode);
+        void refreshAnnouncements();
+      }
       void refreshProducts();
 
       if (waUrl) {
@@ -343,6 +351,7 @@ export function CartPage() {
         setSubmitError(err.message);
         if (err.code === 409) {
           void refreshProducts();
+          void refreshAnnouncements();
         }
       } else {
         setSubmitError(t('common.networkError'));
