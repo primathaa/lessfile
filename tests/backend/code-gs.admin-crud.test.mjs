@@ -191,4 +191,63 @@ describe("Phase 1 Backend — Admin CRUD, Settings, Password & Migration", () =>
     assert.ok(headers.includes("stock_restored"));
     assert.equal(headers.filter((h) => h === "stock_restored").length, 1);
   });
+
+  it("DELETE on Proses transaction restores stock; final transactions (Selesai/Batal/OUT) reject branch & description edits (409); writeAllRows shrinks tail cleanly without clearContents", () => {
+    const { env, token } = bootAdmin();
+    assert.equal(
+      env.callApi(
+        "/admin/products",
+        "POST",
+        {
+          code: "0047",
+          name: "Brown Melt Burger",
+          category: "CHICKEN BURGER BY LESSFILLE",
+          price: 26000,
+          stock: 10,
+          status: "Aktif",
+        },
+        token,
+      ).code,
+      200,
+    );
+
+    // Create customer order (Proses, stock 10 -> 7)
+    const tx = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 3 }],
+      customer: { name: "Pembeli", phone: "081234561111" },
+    });
+    assert.equal(tx.code, 200);
+    assert.equal(env.callApi("/admin/products", "GET", {}, token).items[0].stock, 7);
+
+    // Owner deletes Proses transaction -> stock restored back to 10 AND trailing row cleared without clearContents()
+    const del = env.callApi("/transactions/" + tx.item.id, "DELETE", {}, token);
+    assert.equal(del.code, 200);
+    assert.equal(env.callApi("/admin/products", "GET", {}, token).items[0].stock, 10);
+    assert.equal(env.callApi("/transactions", "GET", {}, token).items.length, 0);
+    assert.equal(env.sheets.get("Transactions")._getClearContentsCalls(), 0);
+
+    // Create final OUT cash transaction (Selesai) -> edits to description/branch MUST be rejected with 409
+    const outTx = env.callApi(
+      "/admin/transactions",
+      "POST",
+      {
+        type: "OUT",
+        amount: 150000,
+        category: "Operasional",
+        description: "Beli minyak goreng",
+        branch: "UNS / Kentingan",
+        status: "Selesai",
+      },
+      token,
+    );
+    assert.equal(outTx.code, 200);
+    assert.equal(
+      env.callApi("/transactions/" + outTx.item.id, "PUT", { description: "Diubah diam-diam" }, token).code,
+      409,
+    );
+    assert.equal(
+      env.callApi("/transactions/" + outTx.item.id, "PUT", { branch: "Solo Baru" }, token).code,
+      409,
+    );
+  });
 });

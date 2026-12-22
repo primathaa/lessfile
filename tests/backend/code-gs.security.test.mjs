@@ -544,4 +544,256 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     ]);
     assert.ok(csv.includes("'=EVIL()"));
   });
+
+  it("Member lfs_ token rejected 401 on all admin endpoints; Staff RBAC rejected 403 on Owner-only routes", () => {
+    const { env, adminToken } = setupReadyEnv();
+    const reg = env.callApi("/auth/user/register", "POST", {
+      name: "Member Biasa",
+      username: "memberbiasa",
+      email: "memberbiasa@example.test",
+      password: "MemberPass1!",
+    });
+    assert.equal(reg.code, 200);
+
+    for (const [ep, method, body] of [
+      ["/admin/products", "GET", {}],
+      ["/transactions", "GET", {}],
+      ["/users", "GET", {}],
+      ["/schedules", "GET", {}],
+      ["/admin/vouchers", "GET", {}],
+      ["/settings", "PUT", { store_name: "Evil" }],
+    ]) {
+      const r = env.callApi(ep, method, body, reg.token);
+      assert.equal(r.code, 401, `Member token must be 401 on ${method} ${ep}`);
+    }
+
+    // Create a staff admin and verify RBAC 403 on owner-only endpoints
+    env.sandbox.createAdminAccount("staff@example.test", "StaffPass123!", "Staf Kasir", "staff");
+    const staffLogin = env.callApi("/auth/login", "POST", {
+      email: "staff@example.test",
+      password: "StaffPass123!",
+    });
+    assert.equal(staffLogin.code, 200);
+
+    // Seed an announcement and transaction as owner
+    const ann = env.callApi(
+      "/announcements",
+      "POST",
+      { title: "Info", message: "Halo", category: "info", audience: "all", active: true },
+      adminToken,
+    );
+    assert.equal(ann.code, 200);
+    const tx = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      customer: { name: "Tamu", phone: "081234567891" },
+    });
+    assert.equal(tx.code, 200);
+
+    assert.equal(env.callApi("/settings", "PUT", { store_name: "StaffHack" }, staffLogin.token).code, 403);
+    assert.equal(env.callApi("/transactions/" + tx.item.id, "DELETE", {}, staffLogin.token).code, 403);
+    assert.equal(env.callApi("/users/" + reg.user.id, "PUT", { status: "Blocked" }, staffLogin.token).code, 403);
+    assert.equal(
+      env.callApi(
+        "/announcements",
+        "POST",
+        { title: "X", message: "Y", category: "info", audience: "all", active: true },
+        staffLogin.token,
+      ).code,
+      403,
+    );
+    assert.equal(
+      env.callApi("/announcements/" + ann.item.id, "PUT", { title: "Edit" }, staffLogin.token).code,
+      403,
+    );
+    assert.equal(env.callApi("/announcements/" + ann.item.id, "DELETE", {}, staffLogin.token).code, 403);
+    assert.equal(env.callApi("/audit", "GET", {}, staffLogin.token).code, 403);
+  });
+
+  it("Session TTL expiry via advanceClockMs() invalidates both admin and member tokens", () => {
+    const { env, adminToken } = setupReadyEnv();
+    const reg = env.callApi("/auth/user/register", "POST", {
+      name: "TTL Member",
+      username: "ttlmember",
+      email: "ttl@example.test",
+      password: "TtlPassword1!",
+    });
+    assert.equal(reg.code, 200);
+
+    // Advance 2h + 10s -> admin session (2h TTL) expires, member (6h TTL) still active
+    env.advanceClockMs((7200 + 10) * 1000);
+    assert.equal(env.callApi("/auth/session", "GET", {}, adminToken).code, 401);
+    assert.equal(env.callApi("/auth/user/profile", "GET", {}, reg.token).code, 200);
+
+    // Advance another 4h + 10s -> member session (6h TTL) expires
+    env.advanceClockMs((14400 + 10) * 1000);
+    assert.equal(env.callApi("/auth/user/profile", "GET", {}, reg.token).code, 401);
+  });
+
+  it("Checkout validation: duplicate product lines stock sum, qty<=0/decimal, Nonaktif product, guest member-email spoofing (403), rate limit (429), public formula escape & lock release on throw", () => {
+    const { env, adminToken } = setupReadyEnv();
+
+    // Add an inactive product
+    const inactiveProd = env.callApi(
+      "/admin/products",
+      "POST",
+      {
+        code: "0098",
+        name: "Menu Nonaktif",
+        category: "LESSFILLE ALACARTE",
+        price: 15000,
+        stock: 10,
+        status: "Nonaktif",
+      },
+      adminToken,
+    );
+    assert.equal(inactiveProd.code, 200);
+
+    // Register active & blocked members
+    const activeMember = env.callApi("/auth/user/register", "POST", {
+      name: "Member Aktif",
+      username: "maktif",
+      email: "maktif@example.test",
+      password: "PasswordA1!",
+    });
+    assert.equal(activeMember.code, 200);
+
+    const blockedMember = env.callApi("/auth/user/register", "POST", {
+      name: "Member Blokir",
+      username: "mblokir",
+      email: "mblokir@example.test",
+      password: "PasswordB1!",
+    });
+    assert.equal(blockedMember.code, 200);
+    assert.equal(env.callApi("/users/" + blockedMember.user.id, "PUT", { status: "Blocked" }, adminToken).code, 200);
+
+    // Duplicate code with different variants summing > stock (0047 stock is 5; 3 + 3 = 6 -> 409)
+    const dupSum = env.callApi("/transactions", "POST", {
+      items: [
+        { code: "0047", qty: 3, upgrade: false },
+        { code: "47", qty: 3, upgrade: true },
+      ],
+      customer: { name: "Tamu", phone: "081234560001" },
+    });
+    assert.equal(dupSum.code, 409);
+    assert.equal(dupSum.meta.code, "OUT_OF_STOCK");
+
+    // qty <= 0 and decimal qty -> 400
+    assert.equal(
+      env.callApi("/transactions", "POST", {
+        items: [{ code: "0047", qty: 0 }],
+        customer: { name: "Tamu", phone: "081234560002" },
+      }).code,
+      400,
+    );
+    assert.equal(
+      env.callApi("/transactions", "POST", {
+        items: [{ code: "0047", qty: 1.5 }],
+        customer: { name: "Tamu", phone: "081234560002" },
+      }).code,
+      400,
+    );
+
+    // Inactive product -> 400
+    assert.equal(
+      env.callApi("/transactions", "POST", {
+        items: [{ code: "0098", qty: 1 }],
+        customer: { name: "Tamu", phone: "081234560002" },
+      }).code,
+      400,
+    );
+
+    // Guest checkout spoofing registered member email (both Aktif and Blocked) -> 403
+    const spoofActive = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      customer: { name: "Penipu", phone: "081234560003", email: "maktif@example.test" },
+    });
+    assert.equal(spoofActive.code, 403);
+
+    const spoofBlocked = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      customer: { name: "Penipu", phone: "081234560004", email: "mblokir@example.test" },
+    });
+    assert.equal(spoofBlocked.code, 403);
+
+    // Public formula injection in POST /auth/user/register & POST /transactions + clean readback without literal "'"
+    const formulaReg = env.callApi("/auth/user/register", "POST", {
+      name: "=HYPERLINK(\"http://evil\")",
+      username: "formulatest",
+      email: "formula@example.test",
+      address: "- Jl. Slamet Riyadi No 10",
+      password: "PasswordF1!",
+    });
+    assert.equal(formulaReg.code, 200);
+    assert.ok(
+      env.rawWrittenCells.some((c) => c.sheet === "Users" && c.value === "'=HYPERLINK(\"http://evil\")"),
+      "Users sheet must escape leading '=' with apostrophe",
+    );
+    assert.ok(
+      env.rawWrittenCells.some((c) => c.sheet === "Users" && c.value === "'- Jl. Slamet Riyadi No 10"),
+      "Users sheet must escape leading '-' with apostrophe",
+    );
+    // Reading back via profile must NOT leak leading escape apostrophe
+    const formulaProf = env.callApi("/auth/user/profile", "GET", {}, formulaReg.token);
+    assert.equal(formulaProf.code, 200);
+    assert.equal(formulaProf.user.address, "- Jl. Slamet Riyadi No 10");
+
+    const formulaTx = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      customer: { name: "@SUM(A1:A5)", phone: "081234560005", notes: "- Tanpa sambal" },
+    });
+    assert.equal(formulaTx.code, 200);
+    assert.ok(
+      env.rawWrittenCells.some((c) => c.sheet === "Transactions" && c.value === "'@SUM(A1:A5)"),
+      "Transactions sheet must escape leading '@'",
+    );
+    const txAdminList = env.callApi("/transactions", "GET", {}, adminToken);
+    const foundFormulaTx = txAdminList.items.find((t) => t.id === formulaTx.item.id);
+    assert.equal(foundFormulaTx.user_name, "@SUM(A1:A5)");
+
+    // Ensure writeAllRows NEVER called clearContents() on data sheets
+    for (const sName of ["Products", "Transactions", "Users", "Announcements"]) {
+      const sh = env.sheets.get(sName);
+      assert.equal(sh._getClearContentsCalls(), 0, `${sName} must never call clearContents()`);
+    }
+
+    // Rate limit on POST /transactions per phone (8 allowed, 9th -> 429)
+    for (let i = 0; i < 8; i++) {
+      env.callApi("/transactions", "POST", {
+        items: [{ code: "0047", qty: 99 }], // fails 409 stock, still counts toward phone order RL
+        customer: { name: "Spammer", phone: "081999888777" },
+      });
+    }
+    const rlOrder = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      customer: { name: "Spammer", phone: "081999888777" },
+    });
+    assert.equal(rlOrder.code, 429);
+
+    // Rate limit on POST /auth/user/register per email (5 allowed, 6th -> 429)
+    for (let i = 0; i < 5; i++) {
+      env.callApi("/auth/user/register", "POST", {
+        name: "Spam Reg",
+        username: "spamreg" + i,
+        email: "maktif@example.test", // existing email -> 409, still counts toward register RL
+        password: "PasswordR1!",
+      });
+    }
+    const rlReg = env.callApi("/auth/user/register", "POST", {
+      name: "Spam Reg",
+      username: "spamreg99",
+      email: "maktif@example.test",
+      password: "PasswordR1!",
+    });
+    assert.equal(rlReg.code, 429);
+
+    // setThrowOnRead(true) during POST /transactions must return 500 AND release ScriptLock (getLockCount === 0)
+    env.setThrowOnRead(true);
+    const throwTx = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      customer: { name: "Tamu", phone: "081234560099" },
+    });
+    assert.equal(throwTx.code, 500);
+    assert.equal(env.getLockCount(), 0);
+    env.setThrowOnRead(false);
+  });
 });

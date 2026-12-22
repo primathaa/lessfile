@@ -594,6 +594,30 @@ body {
   background-color: var(--color-bg-muted);
 }
 
+/* Subtle Astryx-themed scrollbars for desktop sidebars & scroll containers */
+.ax-thin-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-border-default) 80%, transparent) transparent;
+}
+
+.ax-thin-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.ax-thin-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ax-thin-scrollbar::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--color-border-default) 78%, transparent);
+  border-radius: var(--radius-full);
+}
+
+.ax-thin-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: var(--color-text-disabled);
+}
+
 /* Astryx Voucher Ticket Card — true CSS mask-image semicircular notches (theme-transparent) */
 .ax-voucher-ticket-wrap {
   filter: drop-shadow(0 2px 6px rgba(10, 19, 23, 0.08));

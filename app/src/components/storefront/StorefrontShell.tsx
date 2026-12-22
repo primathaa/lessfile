@@ -285,31 +285,31 @@ export function StorefrontShell({
       <div className="ax-storefront-shell flex-1">
         {/* Left Navigation Sidebar (>= 1024px) */}
         <aside
-          className="hidden lg:flex flex-col justify-between gap-5 sticky top-0 ax-h-dvh p-4 overflow-y-auto"
+          className="ax-thin-scrollbar hidden lg:flex flex-col justify-between gap-3 sticky top-0 ax-h-dvh p-3.5 overflow-y-auto"
           style={{
             backgroundColor: 'var(--color-bg-surface)',
             borderRight: '1px solid var(--color-border-subtle)',
           }}
         >
-          <div className="flex flex-col gap-5">
-            <Link to="/" className="flex items-center gap-3 no-underline">
+          <div className="flex flex-col gap-3">
+            <Link to="/" className="flex items-center gap-2.5 no-underline">
               <img
                 src={logoSrc}
                 alt={settings.store_name || t('shell.brandName')}
-                width={42}
-                height={42}
-                className="w-[42px] h-[42px] rounded-full object-cover shrink-0"
+                width={38}
+                height={38}
+                className="w-[38px] h-[38px] rounded-full object-cover shrink-0"
                 style={{ border: '2px solid var(--color-sunflare)' }}
               />
               <div className="min-w-0">
                 <div
-                  className="text-[15px] font-extrabold leading-snug truncate"
+                  className="text-[14px] font-extrabold leading-snug truncate"
                   style={{ color: 'var(--color-text-primary)' }}
                 >
                   {settings.store_name || t('shell.brandName')}
                 </div>
                 <div
-                  className="text-[12px] truncate"
+                  className="text-[11px] truncate"
                   style={{ color: 'var(--color-text-secondary)' }}
                 >
                   {t('shell.subtitle')}
@@ -317,9 +317,9 @@ export function StorefrontShell({
               </div>
             </Link>
 
-            <nav aria-label={t('shell.menuCategories')} className="flex flex-col gap-1">
+            <nav aria-label={t('shell.menuCategories')} className="flex flex-col gap-0.5">
               <div
-                className="text-[11px] font-bold uppercase tracking-wider px-2.5 mb-1"
+                className="text-[10px] font-bold uppercase tracking-wider px-2.5 mb-0.5"
                 style={{ color: 'var(--color-text-secondary)' }}
               >
                 {t('shell.menuCategories')}
@@ -330,7 +330,7 @@ export function StorefrontShell({
                 aria-current={isMenuActive && activeCategoryKey === 'all' ? 'true' : undefined}
                 data-active={isMenuActive && activeCategoryKey === 'all' ? 'true' : undefined}
                 onClick={() => handleCategoryNav('all')}
-                className="ax-pressable flex items-center justify-between gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold text-left cursor-pointer"
+                className="ax-pressable flex items-center justify-between gap-2 min-h-[34px] px-2.5 py-1.5 rounded-[var(--radius-element)] text-[13px] font-semibold text-left cursor-pointer"
                 style={
                   isMenuActive && activeCategoryKey === 'all'
                     ? {
@@ -355,7 +355,7 @@ export function StorefrontShell({
                     aria-current={active ? 'true' : undefined}
                     data-active={active ? 'true' : undefined}
                     onClick={() => handleCategoryNav(cat.key, cat.title)}
-                    className="ax-pressable flex items-center justify-between gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold text-left cursor-pointer"
+                    className="ax-pressable flex items-center justify-between gap-2 min-h-[34px] px-2.5 py-1.5 rounded-[var(--radius-element)] text-[13px] font-semibold text-left cursor-pointer"
                     style={
                       active
                         ? {
@@ -374,14 +374,14 @@ export function StorefrontShell({
                 );
               })}
 
-              <div className="my-2 border-t border-[var(--color-border-subtle)]" />
+              <div className="my-1.5 border-t border-[var(--color-border-subtle)]" />
 
               <button
                 type="button"
                 aria-current={isBranchesActive ? 'location' : undefined}
                 data-active={isBranchesActive ? 'true' : undefined}
                 onClick={handleBranchesNav}
-                className="ax-pressable flex items-center gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold text-left cursor-pointer bg-transparent border-0"
+                className="ax-pressable flex items-center gap-2 min-h-[34px] px-2.5 py-1.5 rounded-[var(--radius-element)] text-[13px] font-semibold text-left cursor-pointer bg-transparent border-0"
                 style={
                   isBranchesActive
                     ? {
@@ -397,7 +397,7 @@ export function StorefrontShell({
 
               <Link
                 to="/lacak-pesanan"
-                className="flex items-center gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold no-underline"
+                className="flex items-center gap-2 min-h-[34px] px-2.5 py-1.5 rounded-[var(--radius-element)] text-[13px] font-semibold no-underline"
                 style={
                   isTrackRoute
                     ? {
@@ -413,7 +413,7 @@ export function StorefrontShell({
 
               <Link
                 to={memberToken ? '/akun' : '/akun/masuk'}
-                className="flex items-center gap-2 min-h-[40px] px-3 rounded-[var(--radius-element)] text-[13px] font-semibold no-underline"
+                className="flex items-center gap-2 min-h-[34px] px-2.5 py-1.5 rounded-[var(--radius-element)] text-[13px] font-semibold no-underline"
                 style={
                   isAccountRoute
                     ? {
@@ -433,20 +433,20 @@ export function StorefrontShell({
 
           {/* Outlet Status Card */}
           <div
-            className="p-4 rounded-[var(--radius-container)] flex flex-col gap-2.5"
+            className="p-3 rounded-[var(--radius-container)] flex flex-col gap-1.5"
             style={{
               backgroundColor: 'var(--color-bg-muted)',
               border: '1px solid var(--color-border-subtle)',
             }}
           >
-            <div className="flex items-center justify-between flex-wrap gap-x-2 gap-y-2">
+            <div className="flex items-center justify-between flex-wrap gap-x-2 gap-y-1.5">
               <span
-                className="text-[11px] font-bold uppercase tracking-wider shrink-0"
+                className="text-[10px] font-bold uppercase tracking-wider shrink-0"
                 style={{ color: 'var(--color-text-secondary)' }}
               >
                 {t('shell.outletInfo')}
               </span>
-              <Badge tone={outletBadgeTone} className="px-2.5 py-1 shrink-0">
+              <Badge tone={outletBadgeTone} className="px-2 py-0.5 shrink-0">
                 <span className="inline-flex items-center gap-1.5">
                   {outletStatus === 'open' ? (
                     <span
@@ -470,14 +470,14 @@ export function StorefrontShell({
               <span className="truncate">{t('shell.region')}</span>
             </div>
             <div
-              className="flex items-center gap-2 text-[12px]"
+              className="flex items-center gap-2 text-[11px]"
               style={{ color: 'var(--color-text-secondary)' }}
             >
               <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">{settings.open_hours}</span>
             </div>
             <div
-              className="text-[11px] leading-relaxed pt-2.5 mt-0.5 border-t border-[var(--color-border-default)]"
+              className="text-[11px] leading-snug pt-2 mt-0.5 border-t border-[var(--color-border-default)]"
               style={{ color: 'var(--color-text-secondary)' }}
             >
               {t('shell.refillInfo')}
@@ -602,7 +602,7 @@ export function StorefrontShell({
         {/* Persistent Right Cart Inspector (>= 1280px ONLY, D-04) */}
         <aside
           aria-label={t('cart.title')}
-          className="hidden xl:flex flex-col sticky top-0 ax-h-dvh p-4 overflow-y-auto"
+          className="ax-thin-scrollbar hidden xl:flex flex-col sticky top-0 ax-h-dvh p-4 overflow-y-auto"
           style={{
             backgroundColor: 'var(--color-bg-surface)',
             borderLeft: '1px solid var(--color-border-subtle)',

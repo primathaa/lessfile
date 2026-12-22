@@ -259,60 +259,78 @@ export function VoucherTicketCard({
               compact ? 'p-2.5 pr-3 gap-1.5' : 'p-3.5 pr-4 gap-2'
             }`}
           >
-            <div className="flex items-center justify-between gap-1.5 flex-wrap">
-              <span className="text-[10px] font-extrabold uppercase tracking-[0.08em] opacity-85 truncate">
-                {isPersonal ? t('voucher.personalBadge') : t('voucher.giftLabel')}
-              </span>
-              {remainingQuota !== null ? (
-                <span
-                  className="ax-tabular text-[10px] font-bold px-1.5 py-0.5 rounded-[var(--radius-inner)] shrink-0"
-                  style={{
-                    backgroundColor: 'color-mix(in srgb, currentColor 14%, transparent)',
-                  }}
-                >
-                  {t('voucher.quotaLeft', { left: remainingQuota })}
+            <div className="min-w-0">
+              <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                <span className="text-[10px] font-extrabold uppercase tracking-[0.08em] opacity-85 truncate">
+                  {isPersonal ? t('voucher.personalBadge') : t('voucher.giftLabel')}
                 </span>
-              ) : null}
+                {remainingQuota !== null ? (
+                  <span
+                    className="ax-tabular text-[10px] font-bold px-1.5 py-0.5 rounded-[var(--radius-inner)] shrink-0"
+                    style={{
+                      backgroundColor: 'color-mix(in srgb, currentColor 14%, transparent)',
+                    }}
+                  >
+                    {t('voucher.quotaLeft', { left: remainingQuota })}
+                  </span>
+                ) : null}
+              </div>
+
+              <div
+                className={`font-extrabold leading-tight truncate mt-0.5 ${
+                  compact ? 'text-[12px]' : 'text-[14px]'
+                }`}
+              >
+                {voucher.title || code}
+              </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 min-w-0">
-              <div className="min-w-0 flex-1">
-                <div
-                  className={`font-extrabold leading-tight truncate ${
-                    compact ? 'text-[12px]' : 'text-[14px]'
-                  }`}
-                >
-                  {voucher.title || code}
-                </div>
-                <div className="text-[9px] font-bold uppercase tracking-[0.08em] opacity-80 mt-1">
+            <div
+              className={`relative min-w-0 flex flex-col justify-center ${
+                compact
+                  ? 'min-h-[76px] pr-[86px] py-0.5'
+                  : 'min-h-[92px] sm:min-h-[104px] pr-[98px] sm:pr-[118px] py-1'
+              }`}
+            >
+              <div className="relative z-10 min-w-0">
+                <div className="text-[9px] font-bold uppercase tracking-[0.08em] opacity-80">
                   {voucher.discount_type === 'percent'
                     ? t('voucher.getUpTo')
                     : t('voucher.discountFlat')}
                 </div>
                 <div className="ax-tabular font-black leading-none tracking-tight mt-0.5 flex items-baseline gap-1 flex-wrap">
-                  <span className={compact ? 'text-[20px]' : 'text-[25px] sm:text-[28px]'}>
+                  <span
+                    className={
+                      compact
+                        ? 'text-[23px] sm:text-[26px]'
+                        : 'text-[28px] sm:text-[32px]'
+                    }
+                  >
                     {highlight.main}
                   </span>
                   <span
                     className={`font-extrabold uppercase tracking-wider opacity-85 ${
-                      compact ? 'text-[10px]' : 'text-[12px]'
+                      compact ? 'text-[11px] sm:text-[12px]' : 'text-[13px] sm:text-[14px]'
                     }`}
                   >
                     {highlight.suffix}
                   </span>
                 </div>
                 {voucher.discount_type === 'percent' && (voucher.max_discount ?? 0) > 0 ? (
-                  <div className="text-[10px] font-semibold opacity-85 mt-1 truncate">
+                  <div className="text-[10px] font-semibold opacity-85 mt-1 leading-tight">
                     {t('voucher.maxDiscountNote', { max: formatIdr(voucher.max_discount ?? 0) })}
                   </div>
                 ) : null}
               </div>
 
               <div
-                className={`shrink-0 flex items-center justify-center ${
-                  compact ? 'w-11 h-11' : 'w-14 h-14 sm:w-16 sm:h-16'
+                aria-hidden="true"
+                className={`pointer-events-none select-none absolute -right-1 -bottom-1 flex items-center justify-center ${
+                  compact
+                    ? 'w-[86px] h-[86px]'
+                    : 'w-[98px] h-[98px] sm:w-[114px] sm:h-[114px]'
                 }`}
-                style={{ transform: 'rotate(-5deg)' }}
+                style={{ transform: 'rotate(-8deg)' }}
               >
                 {artFailed ? (
                   <FallbackMonolineSvg kind={artKind} className="w-full h-full opacity-90" />
@@ -321,8 +339,8 @@ export function VoucherTicketCard({
                     src={artSrc}
                     alt=""
                     aria-hidden="true"
-                    width={64}
-                    height={64}
+                    width={116}
+                    height={116}
                     loading="lazy"
                     onError={() => setArtFailed(true)}
                     className={`${artClass} w-full h-full`}

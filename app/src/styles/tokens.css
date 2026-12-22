@@ -8,6 +8,8 @@
 }
 
 :root {
+  color-scheme: light;
+
   /* Neutral surfaces */
   --color-bg-body: #f1f4f7;
   --color-bg-surface: #ffffff;
@@ -119,6 +121,8 @@
 }
 
 [data-astryx-colors='Dark'] {
+  color-scheme: dark;
+
   --color-bg-body: #111112;
   --color-bg-surface: #1f1f22;
   --color-bg-card: #1f1f22;

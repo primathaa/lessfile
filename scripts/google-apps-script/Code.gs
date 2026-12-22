@@ -84,14 +84,18 @@ const SHEET_SCHEMAS = {
     "announcement_id",
     "updated_at",
   ],
-  VoucherRedemptions: ["id", "voucher_code", "order_id", "customer_key", "redeemed_at"],
+  VoucherRedemptions: ["id", "voucher_code", "announcement_id", "order_id", "customer_key", "redeemed_at"],
   Settings: ["key", "value"],
   AuditLog: ["id", "timestamp", "admin", "action", "target", "status", "details"],
 };
 
-const SCHEMA_VERSION = "3";
+const SCHEMA_VERSION = "4";
 const UPGRADE_PRICE_IDR = 4000;
 const PASSWORD_HASH_ITERATIONS = 2000;
+const DUMMY_PASSWORD_HASH =
+  "pbkdf2_sha256$" +
+  PASSWORD_HASH_ITERATIONS +
+  "$0123456789abcdef0123456789abcdef$0000000000000000000000000000000000000000000000000000000000000000";
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 128;
 const MAX_PAYLOAD_LENGTH = 512000; // 512 KB
@@ -104,6 +108,15 @@ const LOGIN_GLOBAL_ADMIN_MAX_FAILS = 15;
 const LOGIN_GLOBAL_MEMBER_MAX_FAILS = 30;
 const LOOKUP_RL_WINDOW_SEC = 900; // 15 menit
 const LOOKUP_RL_MAX_ATTEMPTS = 10;
+const ORDER_RL_WINDOW_SEC = 60; // 1 menit
+const ORDER_RL_PHONE_MAX = 8;
+const ORDER_RL_GLOBAL_MAX = 60;
+const REGISTER_RL_WINDOW_SEC = 300; // 5 menit
+const REGISTER_RL_KEY_MAX = 5;
+const REGISTER_RL_GLOBAL_MAX = 30;
+const VOUCHER_VAL_RL_WINDOW_SEC = 60; // 1 menit
+const VOUCHER_VAL_RL_CONTACT_MAX = 15;
+const VOUCHER_VAL_RL_GLOBAL_MAX = 90;
 const IDEMPOTENCY_TTL_SEC = 600; // 10 menit
 const LOCK_TIMEOUT_MS = 15000;
 const MAX_AUDIT_ROWS = 500;
@@ -302,6 +315,18 @@ function sanitizeCell(value) {
   return s;
 }
 
+function unsanitizeCell(value) {
+  if (
+    typeof value === "string" &&
+    value.length >= 2 &&
+    value.charAt(0) === "'" &&
+    /^[=+\-@\t\r\n]/.test(value.charAt(1))
+  ) {
+    return value.slice(1);
+  }
+  return value;
+}
+
 function safeDecodeSegment(raw) {
   try {
     const decoded = decodeURIComponent(String(raw || "")).trim();
@@ -400,8 +425,12 @@ function normalizeMenuCode(raw) {
 function normalizePhone(raw) {
   let digits = String(raw === null || raw === undefined ? "" : raw).replace(/\D+/g, "");
   if (!digits) return null;
+  if (digits.indexOf("0062") === 0) {
+    digits = digits.slice(2);
+  }
   if (digits.indexOf("62") === 0) {
-    digits = "0" + digits.slice(2);
+    digits = digits.slice(2).replace(/^0+/, "");
+    digits = "0" + digits;
   } else if (digits.indexOf("8") === 0) {
     digits = "0" + digits;
   }
@@ -834,7 +863,7 @@ function readRows(ss, sheetName) {
     const obj = {};
     for (let c = 0; c < headers.length; c++) {
       const h = headers[c];
-      const v = row[c];
+      const v = unsanitizeCell(row[c]);
       if (h) obj[h] = v;
       if (v !== null && v !== undefined && String(v).trim() !== "") {
         hasData = true;
@@ -849,29 +878,61 @@ function writeAllRows(ss, sheetName, rows) {
   const sheet = getOrCreateSheet(ss, sheetName);
   const headers = SHEET_SCHEMAS[sheetName];
   ensureSheetColumns(sheet, headers.length);
-  sheet.clearContents();
-  sheet.appendRow(headers);
-  if (rows.length > 0) {
-    const matrix = [];
-    const formats = [];
-    for (let r = 0; r < rows.length; r++) {
-      const rowObj = rows[r];
-      const rowVals = [];
-      const rowFmts = [];
-      for (let c = 0; c < headers.length; c++) {
-        const h = headers[c];
-        const val = sanitizeCell(rowObj[h] !== undefined ? rowObj[h] : "");
-        rowVals.push(val);
-        rowFmts.push(typeof val === "string" ? "@" : "General");
+
+  const oldLastRow =
+    typeof sheet.getLastRow === "function"
+      ? sheet.getLastRow()
+      : sheet.getDataRange().getValues().length;
+  const oldLastCol =
+    typeof sheet.getLastColumn === "function"
+      ? Math.max(headers.length, sheet.getLastColumn())
+      : headers.length;
+
+  const matrix = [headers.slice()];
+  const formats = [
+    headers.map(function () {
+      return "@";
+    }),
+  ];
+
+  for (let r = 0; r < rows.length; r++) {
+    const rowObj = rows[r];
+    const rowVals = [];
+    const rowFmts = [];
+    for (let c = 0; c < headers.length; c++) {
+      const h = headers[c];
+      const val = sanitizeCell(rowObj[h] !== undefined ? rowObj[h] : "");
+      rowVals.push(val);
+      rowFmts.push(typeof val === "string" ? "@" : "General");
+    }
+    matrix.push(rowVals);
+    formats.push(rowFmts);
+  }
+
+  const nextLastRow = matrix.length;
+  const range = sheet.getRange(1, 1, nextLastRow, headers.length);
+  if (typeof range.setNumberFormats === "function") {
+    range.setNumberFormats(formats);
+  }
+  range.setValues(matrix);
+
+  if (oldLastRow > nextLastRow) {
+    const tailRows = oldLastRow - nextLastRow;
+    const tailRange = sheet.getRange(nextLastRow + 1, 1, tailRows, Math.max(headers.length, oldLastCol));
+    if (typeof tailRange.clearContent === "function") {
+      tailRange.clearContent();
+    } else if (typeof tailRange.clearContents === "function") {
+      tailRange.clearContents();
+    } else {
+      const blanks = [];
+      const clearCols = Math.max(headers.length, oldLastCol);
+      for (let br = 0; br < tailRows; br++) {
+        const blankRow = [];
+        for (let bc = 0; bc < clearCols; bc++) blankRow.push("");
+        blanks.push(blankRow);
       }
-      matrix.push(rowVals);
-      formats.push(rowFmts);
+      tailRange.setValues(blanks);
     }
-    const range = sheet.getRange(2, 1, matrix.length, headers.length);
-    if (typeof range.setNumberFormats === "function") {
-      range.setNumberFormats(formats);
-    }
-    range.setValues(matrix);
   }
 }
 
@@ -939,8 +1000,7 @@ function migrateSchemas() {
     const values = range.getValues();
     if (!values || values.length === 0 || (values.length === 1 && values[0].every(function (c) { return c === ""; }))) {
       ensureSheetColumns(sheet, expected.length);
-      sheet.clearContents();
-      sheet.appendRow(expected);
+      sheet.getRange(1, 1, 1, expected.length).setValues([expected]);
       return;
     }
     const existing = values[0].map(function (h) {
@@ -1235,6 +1295,59 @@ function checkAndIncrementLookupRateLimit(normalizedContact, txId) {
   return true;
 }
 
+function checkAndIncrementRateLimit(cacheKey, maxCount, windowSec) {
+  const cache = CacheService.getScriptCache();
+  const count = Number(cache.get(cacheKey) || "0") || 0;
+  if (count >= maxCount) return false;
+  cache.put(cacheKey, String(count + 1), windowSec);
+  return true;
+}
+
+function checkOrderRateLimit(normPhone) {
+  const globalKey = "rl_order_global";
+  const phoneKey = "rl_order_p_" + sha256Hex(String(normPhone || ""));
+  const cache = CacheService.getScriptCache();
+  const gCount = Number(cache.get(globalKey) || "0") || 0;
+  const pCount = Number(cache.get(phoneKey) || "0") || 0;
+  if (gCount >= ORDER_RL_GLOBAL_MAX || pCount >= ORDER_RL_PHONE_MAX) return false;
+  cache.put(globalKey, String(gCount + 1), ORDER_RL_WINDOW_SEC);
+  cache.put(phoneKey, String(pCount + 1), ORDER_RL_WINDOW_SEC);
+  return true;
+}
+
+function checkRegisterRateLimit(email, phone) {
+  const cache = CacheService.getScriptCache();
+  const globalKey = "rl_reg_global";
+  const gCount = Number(cache.get(globalKey) || "0") || 0;
+  if (gCount >= REGISTER_RL_GLOBAL_MAX) return false;
+
+  const emailKey = email ? "rl_reg_e_" + sha256Hex(email) : null;
+  const phoneKey = phone ? "rl_reg_p_" + sha256Hex(phone) : null;
+  const eCount = emailKey ? Number(cache.get(emailKey) || "0") || 0 : 0;
+  const pCount = phoneKey ? Number(cache.get(phoneKey) || "0") || 0 : 0;
+  if (eCount >= REGISTER_RL_KEY_MAX || pCount >= REGISTER_RL_KEY_MAX) return false;
+
+  cache.put(globalKey, String(gCount + 1), REGISTER_RL_WINDOW_SEC);
+  if (emailKey) cache.put(emailKey, String(eCount + 1), REGISTER_RL_WINDOW_SEC);
+  if (phoneKey) cache.put(phoneKey, String(pCount + 1), REGISTER_RL_WINDOW_SEC);
+  return true;
+}
+
+function checkVoucherValidateRateLimit(contactKey) {
+  const cache = CacheService.getScriptCache();
+  const globalKey = "rl_vval_global";
+  const gCount = Number(cache.get(globalKey) || "0") || 0;
+  if (gCount >= VOUCHER_VAL_RL_GLOBAL_MAX) return false;
+
+  const cKey = "rl_vval_c_" + sha256Hex(String(contactKey || "anon"));
+  const cCount = Number(cache.get(cKey) || "0") || 0;
+  if (cCount >= VOUCHER_VAL_RL_CONTACT_MAX) return false;
+
+  cache.put(globalKey, String(gCount + 1), VOUCHER_VAL_RL_WINDOW_SEC);
+  cache.put(cKey, String(cCount + 1), VOUCHER_VAL_RL_WINDOW_SEC);
+  return true;
+}
+
 /* ========================== Domain Helpers ========================== */
 
 function extractCustomerTokens(phone, email) {
@@ -1278,15 +1391,18 @@ function parseRedemptionTokens(rawKey) {
   return out;
 }
 
-function countCustomerRedemptions(redemptions, voucherCode, phone, email) {
+function countCustomerRedemptions(redemptions, voucherCode, phone, email, announcementId) {
   const code = String(voucherCode || "").trim().toUpperCase();
   if (!code) return 0;
+  const annId = String(announcementId || "").trim();
   const custTokens = extractCustomerTokens(phone, email);
   if (custTokens.length === 0) return 0;
   let count = 0;
   for (let i = 0; i < redemptions.length; i++) {
     const r = redemptions[i];
     if (String(r.voucher_code || "").trim().toUpperCase() !== code) continue;
+    const rAnnId = String(r.announcement_id || "").trim();
+    if (annId && rAnnId && rAnnId !== annId) continue;
     const rowTokens = parseRedemptionTokens(r.customer_key);
     for (let j = 0; j < custTokens.length; j++) {
       if (rowTokens.indexOf(custTokens[j]) >= 0) {
@@ -1296,6 +1412,163 @@ function countCustomerRedemptions(redemptions, voucherCode, phone, email) {
     }
   }
   return count;
+}
+
+function buildVoucherIndex(voucherRows) {
+  const byAnnId = {};
+  const byCode = {};
+  for (let i = 0; i < voucherRows.length; i++) {
+    const v = voucherRows[i];
+    const code = String(v.code || "").trim().toUpperCase();
+    const annId = String(v.announcement_id || "").trim();
+    if (annId && code && !byAnnId[annId + "::" + code]) {
+      byAnnId[annId + "::" + code] = v;
+    }
+    if (code && !byCode[code]) {
+      byCode[code] = v;
+    }
+  }
+  return { byAnnId: byAnnId, byCode: byCode };
+}
+
+function lookupVoucherInIndex(index, ann) {
+  const code = String((ann && ann.voucher_code) || "").trim().toUpperCase();
+  if (!code || !index) return null;
+  const annId = String((ann && ann.id) || "").trim();
+  if (annId && index.byAnnId[annId + "::" + code]) {
+    return index.byAnnId[annId + "::" + code];
+  }
+  return index.byCode[code] || null;
+}
+
+function cleanupVoucherRedemptionsForAnnouncement(ss, annId, oldCode) {
+  const cleanAnnId = String(annId || "").trim();
+  const cleanCode = String(oldCode || "").trim().toUpperCase();
+  if (!cleanAnnId && !cleanCode) return;
+  const redemptions = readRows(ss, "VoucherRedemptions");
+  if (redemptions.length === 0) return;
+  const kept = redemptions.filter(function (r) {
+    const rAnnId = String(r.announcement_id || "").trim();
+    const rCode = String(r.voucher_code || "").trim().toUpperCase();
+    if (cleanAnnId && rAnnId === cleanAnnId) return false;
+    if (cleanCode && !rAnnId && rCode === cleanCode) return false;
+    return true;
+  });
+  if (kept.length !== redemptions.length) {
+    writeAllRows(ss, "VoucherRedemptions", kept);
+  }
+}
+
+function restoreTransactionResources(ss, txRow) {
+  if (!txRow) return false;
+  if (String(txRow.type || "IN") !== "IN" || toBool(txRow.stock_restored, false)) {
+    return false;
+  }
+  const nowIso = new Date().toISOString();
+  const items = parseItemsJson(txRow.items_json);
+  if (items.length > 0) {
+    const products = readRows(ss, "Products");
+    for (let i = 0; i < items.length; i++) {
+      const code = normalizeMenuCode(items[i].code);
+      const qty = toStrictInt(items[i].qty) || 0;
+      if (code && qty > 0) {
+        const prod = products.find(function (p) {
+          return normalizeMenuCode(p.code) === code;
+        });
+        if (prod) {
+          prod.code = code;
+          prod.stock = Math.max(0, Number(prod.stock) || 0) + qty;
+          prod.updated_at = nowIso;
+        }
+      }
+    }
+    writeAllRows(ss, "Products", products);
+  }
+
+  const vCode = String(txRow.voucher_code || "").trim().toUpperCase();
+  if (vCode) {
+    const txId = String(txRow.id || "").trim();
+    const redemptions = readRows(ss, "VoucherRedemptions");
+    let matchedAnnId = "";
+    let removedCount = 0;
+    const keptRedemptions = redemptions.filter(function (r) {
+      if (txId && String(r.order_id || "").trim() === txId) {
+        if (!matchedAnnId && r.announcement_id) {
+          matchedAnnId = String(r.announcement_id).trim();
+        }
+        removedCount++;
+        return false;
+      }
+      return true;
+    });
+    if (removedCount > 0) {
+      writeAllRows(ss, "VoucherRedemptions", keptRedemptions);
+    }
+
+    const nowMs = Date.now();
+    const vouchers = readRows(ss, "Vouchers");
+    let vRow = null;
+    if (matchedAnnId) {
+      vRow = vouchers.find(function (v) {
+        return String(v.announcement_id || "").trim() === matchedAnnId && String(v.code || "").trim().toUpperCase() === vCode;
+      }) || null;
+    }
+    if (!vRow) {
+      vRow = vouchers.find(function (v) {
+        return String(v.code || "").trim().toUpperCase() === vCode;
+      }) || null;
+    }
+
+    if (vRow) {
+      const nextUsed = Math.max(0, (Number(vRow.used_count) || 0) - Math.max(1, removedCount));
+      const maxUses = Math.max(0, Number(vRow.max_uses) || 0);
+      vRow.used_count = nextUsed;
+      vRow.updated_at = nowIso;
+      if (
+        String(vRow.status || "").trim().toLowerCase() === "habis" &&
+        (maxUses === 0 || nextUsed < maxUses) &&
+        !isVoucherExpiredWib(vRow.expires_at, nowMs)
+      ) {
+        vRow.status = "Aktif";
+      }
+      writeAllRows(ss, "Vouchers", vouchers);
+      if (!matchedAnnId && vRow.announcement_id) {
+        matchedAnnId = String(vRow.announcement_id).trim();
+      }
+    }
+
+    const anns = readRows(ss, "Announcements");
+    let aRow = null;
+    if (matchedAnnId) {
+      aRow = anns.find(function (a) {
+        return String(a.id || "").trim() === matchedAnnId;
+      }) || null;
+    }
+    if (!aRow) {
+      aRow = anns.find(function (a) {
+        return String(a.voucher_code || "").trim().toUpperCase() === vCode;
+      }) || null;
+    }
+    if (aRow) {
+      const nextUsed = vRow
+        ? Math.max(0, Number(vRow.used_count) || 0)
+        : Math.max(0, (Number(aRow.used_count) || 0) - Math.max(1, removedCount));
+      const maxUses = Math.max(0, Number(aRow.max_uses) || 0);
+      aRow.used_count = nextUsed;
+      if (
+        String(aRow.voucher_status || "").trim().toLowerCase() === "habis" &&
+        (maxUses === 0 || nextUsed < maxUses) &&
+        !isVoucherExpiredWib(aRow.expires_at, nowMs)
+      ) {
+        aRow.voucher_status = "Aktif";
+        aRow.active = true;
+      }
+      writeAllRows(ss, "Announcements", anns);
+    }
+  }
+
+  txRow.stock_restored = "true";
+  return true;
 }
 
 function resolveVoucherEffectiveStatus(v, nowMs) {
@@ -1393,11 +1666,19 @@ function syncVoucherRowFromAnnouncement(ss, ann, prevCode) {
       vouchers.splice(existingIdx, 1);
       writeAllRows(ss, "Vouchers", vouchers);
     }
+    if (oldCode) {
+      cleanupVoucherRedemptionsForAnnouncement(ss, annId, oldCode);
+    }
     return null;
   }
 
-  const existing = existingIdx >= 0 ? vouchers[existingIdx] : null;
+  const codeChanged = Boolean(oldCode && oldCode !== nextCode);
+  const existing = existingIdx >= 0 && !codeChanged ? vouchers[existingIdx] : null;
   const row = buildVoucherRowFromAnnouncement(ann, existing);
+  if (codeChanged) {
+    row.used_count = 0;
+    cleanupVoucherRedemptionsForAnnouncement(ss, annId, oldCode);
+  }
   if (existingIdx >= 0) {
     vouchers[existingIdx] = row;
   } else {
@@ -1465,7 +1746,13 @@ function isAnnouncementEligibleFor(ann, memberEmail, nowMs, voucherRow, redempti
         ? 1
         : Math.max(0, Number(rawPerUser) || 0);
     if (perUserLimit > 0 && Array.isArray(redemptions)) {
-      const usedByCustomer = countCustomerRedemptions(redemptions, code, custPhone, memberEmail);
+      const usedByCustomer = countCustomerRedemptions(
+        redemptions,
+        code,
+        custPhone,
+        memberEmail,
+        (v && v.announcement_id) || ann.id || ""
+      );
       if (usedByCustomer >= perUserLimit) return false;
     }
   }
@@ -1555,6 +1842,21 @@ function evaluateVoucherServer(ss, opts) {
     const entry = candidates[i];
     const v = entry.voucher;
     const a = entry.ann;
+    const entryAnnId = String((a && a.id) || (v && v.announcement_id) || "").trim();
+
+    const aud = String((v && v.audience) || (a && a.audience) || "all").trim().toLowerCase();
+    const targetEmailsRaw = (v && v.target_emails) || (a && a.target_emails) || "";
+    if (aud === "specific") {
+      if (!memberSess) {
+        recordFail(2, 403, "notEligible", "Voucher khusus member, silakan masuk terlebih dahulu", 0);
+        continue;
+      }
+      const targets = parseTargetEmailList(targetEmailsRaw);
+      if (targets.indexOf(memberSess.email) < 0) {
+        recordFail(2, 403, "notEligible", "Voucher tidak berlaku untuk akun ini", 0);
+        continue;
+      }
+    }
 
     const rawActive = a ? toBool(a.active, false) : String((v && v.status) || "Aktif").toLowerCase() !== "nonaktif";
     const rawStatus = String((v && v.status) || (a && a.voucher_status) || (rawActive ? "Aktif" : "Nonaktif"))
@@ -1569,20 +1871,6 @@ function evaluateVoucherServer(ss, opts) {
     if (!rawActive || rawStatus === "nonaktif" || rawStatus === "inactive") {
       recordFail(1, 400, "inactive", "Voucher tidak aktif", 0);
       continue;
-    }
-
-    const aud = String((v && v.audience) || (a && a.audience) || "all").trim().toLowerCase();
-    const targetEmailsRaw = (v && v.target_emails) || (a && a.target_emails) || "";
-    if (aud === "specific") {
-      if (!memberSess) {
-        recordFail(2, 403, "notEligible", "Voucher khusus member, silakan masuk terlebih dahulu", 0);
-        continue;
-      }
-      const targets = parseTargetEmailList(targetEmailsRaw);
-      if (targets.indexOf(memberSess.email) < 0) {
-        recordFail(2, 403, "notEligible", "Voucher tidak berlaku untuk akun ini", 0);
-        continue;
-      }
     }
 
     const exp = cellToExpiresAt((v && v.expires_at) || (a && a.expires_at) || "");
@@ -1600,7 +1888,7 @@ function evaluateVoucherServer(ss, opts) {
         ? 1
         : Math.max(0, Number(rawPerUser) || 0);
     if (perUserLimit > 0) {
-      const userCount = countCustomerRedemptions(redemptions, code, custPhone, custEmail);
+      const userCount = countCustomerRedemptions(redemptions, code, custPhone, custEmail, entryAnnId);
       if (userCount >= perUserLimit) {
         recordFail(5, 409, "alreadyUsed", "Voucher sudah pernah Anda gunakan", 0);
         continue;
@@ -1780,6 +2068,7 @@ function validateAnnouncementFields(body, existing) {
     targetEmailsStr = parsed.join(", ");
   }
 
+  const prevVoucherCode = String((existing && existing.voucher_code) || "").trim().toUpperCase();
   const voucherCode = String(
     body.voucher_code !== undefined ? body.voucher_code : (existing && existing.voucher_code) || ""
   )
@@ -1790,7 +2079,10 @@ function validateAnnouncementFields(body, existing) {
   let maxDiscount = 0;
   let minOrder = 0;
   let maxUses = 0;
-  let usedCount = existing ? Math.max(0, Number(existing.used_count) || 0) : 0;
+  let usedCount =
+    existing && voucherCode && prevVoucherCode === voucherCode
+      ? Math.max(0, Number(existing.used_count) || 0)
+      : 0;
   let perUserLimit = 0;
   let expiresAt = "";
   let terms = String(body.terms !== undefined ? body.terms : (existing && existing.terms) || "")
@@ -1843,6 +2135,10 @@ function validateAnnouncementFields(body, existing) {
     const pul = toStrictInt(rawPerUser);
     if (pul === null || pul < 0) return { error: "Batas per pelanggan harus bilangan bulat >= 0" };
     perUserLimit = pul;
+
+    if (maxUses === 0 && perUserLimit === 0) {
+      return { error: "Voucher wajib memiliki Kuota Total > 0 atau Batas per Pelanggan >= 1" };
+    }
   }
 
   const rawExp = cellToExpiresAt(
@@ -1982,6 +2278,7 @@ function doPost(e) {
         return String(a.email || "").toLowerCase() === email;
       });
       if (idx < 0) {
+        verifyPassword(password, DUMMY_PASSWORD_HASH);
         recordLoginFailure(rl.key, rl.count);
         recordGlobalLoginFailure(globalRl.key, globalRl.count);
         return fail(401, "Email atau password salah");
@@ -2057,6 +2354,10 @@ function doPost(e) {
         return fail(400, "Password harus " + MIN_PASSWORD_LENGTH + "-" + MAX_PASSWORD_LENGTH + " karakter");
       }
       if (!getTokenSecret()) return fail(500, "Terjadi kesalahan pada server");
+
+      if (!checkRegisterRateLimit(email, phone)) {
+        return fail(429, "Terlalu banyak percobaan registrasi. Coba lagi nanti.");
+      }
 
       const preUsers = readRows(ss, "Users");
       if (preUsers.some(function (u) { return String(u.email || "").toLowerCase() === email; })) {
@@ -2181,6 +2482,7 @@ function doPost(e) {
         );
       });
       if (idx < 0 || !users[idx].password_hash) {
+        verifyPassword(password, DUMMY_PASSWORD_HASH);
         recordLoginFailure(rlIdent.key, rlIdent.count);
         recordGlobalLoginFailure(globalRl.key, globalRl.count);
         return fail(401, "Akun atau password salah");
@@ -2324,11 +2626,12 @@ function doPost(e) {
       const nowMs = Date.now();
       const rows = readRows(ss, "Announcements");
       const vouchers = readRows(ss, "Vouchers");
+      const voucherIndex = buildVoucherIndex(vouchers);
       const redemptions = readRows(ss, "VoucherRedemptions");
       const items = [];
       for (let i = 0; i < rows.length; i++) {
         const a = rows[i];
-        const vRow = findVoucherRowForAnnouncement(vouchers, a);
+        const vRow = lookupVoucherInIndex(voucherIndex, a);
         if (!isAnnouncementEligibleFor(a, memberEmail, nowMs, vRow, redemptions, custPhone)) {
           continue;
         }
@@ -2360,7 +2663,13 @@ function doPost(e) {
               ? 1
               : Math.max(0, Number(rawPerUser) || 0);
           if (perUserLimit > 0) {
-            const usedByCust = countCustomerRedemptions(redemptions, v.code, custPhone, memberEmail);
+            const usedByCust = countCustomerRedemptions(
+              redemptions,
+              v.code,
+              custPhone,
+              memberEmail,
+              v.announcement_id || ""
+            );
             if (usedByCust >= perUserLimit) return false;
           }
           return true;
@@ -2374,12 +2683,28 @@ function doPost(e) {
       const code = String(body.code || body.voucher_code || "").trim().toUpperCase();
       const subtotal = Math.max(0, Number(body.subtotal) || 0);
       const custPhone = body.phone ? normalizePhone(body.phone) || "" : "";
-      const custEmail = memberSess
+      let custEmail = memberSess
         ? memberSess.email
         : body.email
           ? validateEmail(body.email) || ""
           : "";
+
+      const rlSubject = (memberSess && memberSess.email) || custPhone || custEmail || code || "anon";
+      if (!checkVoucherValidateRateLimit(rlSubject)) {
+        return fail(429, "Terlalu banyak percobaan validasi voucher. Coba lagi nanti.");
+      }
+
       return withLock(function () {
+        if (!memberSess && custEmail) {
+          const users = readRows(ss, "Users");
+          const isRegisteredMember = users.some(function (u) {
+            return String(u.email || "").toLowerCase() === custEmail;
+          });
+          if (isRegisteredMember) {
+            // Abaikan email member terdaftar pada permintaan tamu agar riwayat voucher member tidak bocor
+            custEmail = "";
+          }
+        }
         const res = evaluateVoucherServer(ss, {
           code: code,
           subtotal: subtotal,
@@ -2474,13 +2799,19 @@ function doPost(e) {
         return fail(400, "client_order_id minimal 8 karakter");
       }
 
+      if (!checkOrderRateLimit(custPhone)) {
+        return fail(429, "Terlalu banyak permintaan pesanan. Coba lagi dalam 1 menit.");
+      }
+
       return withLock(function () {
         if (!memberSess && custEmail) {
           const users = readRows(ss, "Users");
-          const blockedUser = users.find(function (u) {
-            return String(u.email || "").toLowerCase() === custEmail && String(u.status || "") === "Blocked";
+          const existingMember = users.find(function (u) {
+            return String(u.email || "").toLowerCase() === custEmail;
           });
-          if (blockedUser) return fail(403, "Akun diblokir");
+          if (existingMember) {
+            return fail(403, "Email ini sudah terdaftar sebagai member, silakan masuk terlebih dahulu");
+          }
         }
 
         const cache = CacheService.getScriptCache();
@@ -2653,9 +2984,14 @@ function doPost(e) {
           }
 
           const customerKey = buildCustomerKey(custPhone, custEmail);
+          const redemptionAnnId =
+            (voucherEval.announcement && voucherEval.announcement.id) ||
+            (vRow && vRow.announcement_id) ||
+            "";
           allRedemptions.unshift({
             id: uniqueId("VRD"),
             voucher_code: appliedVoucher,
+            announcement_id: String(redemptionAnnId || ""),
             order_id: tx.id,
             customer_key: customerKey || custPhone || custEmail || custName,
             redeemed_at: nowIso,
@@ -3018,6 +3354,10 @@ function doPost(e) {
           if (idx < 0) return fail(404, "Transaksi tidak ditemukan");
 
           const currentStatus = String(rows[idx].status || "Proses");
+          if (currentStatus !== "Proses") {
+            return fail(409, "Transaksi final (" + currentStatus + ") tidak dapat diubah");
+          }
+
           let statusChanged = false;
           if (body.status !== undefined) {
             const nextStatus = String(body.status || "").trim();
@@ -3025,36 +3365,11 @@ function doPost(e) {
               return fail(400, "Status tidak valid");
             }
             if (nextStatus !== currentStatus) {
-              if (currentStatus !== "Proses") {
-                return fail(409, "Status final (" + currentStatus + ") tidak dapat diubah");
-              }
               rows[idx].status = nextStatus;
               statusChanged = true;
 
-              if (
-                nextStatus === "Batal" &&
-                String(rows[idx].type || "IN") === "IN" &&
-                !toBool(rows[idx].stock_restored, false)
-              ) {
-                const items = parseItemsJson(rows[idx].items_json);
-                if (items.length > 0) {
-                  const products = readRows(ss, "Products");
-                  const nowIso = new Date().toISOString();
-                  for (let i = 0; i < items.length; i++) {
-                    const code = normalizeMenuCode(items[i].code);
-                    const qty = toStrictInt(items[i].qty) || 0;
-                    if (code && qty > 0) {
-                      const prod = products.find(function (p) { return normalizeMenuCode(p.code) === code; });
-                      if (prod) {
-                        prod.code = code;
-                        prod.stock = Math.max(0, Number(prod.stock) || 0) + qty;
-                        prod.updated_at = nowIso;
-                      }
-                    }
-                  }
-                  writeAllRows(ss, "Products", products);
-                }
-                rows[idx].stock_restored = "true";
+              if (nextStatus === "Batal") {
+                restoreTransactionResources(ss, rows[idx]);
               }
             }
           }
@@ -3084,6 +3399,9 @@ function doPost(e) {
           const rows = readRows(ss, "Transactions");
           const idx = rows.findIndex(function (r) { return String(r.id) === id; });
           if (idx < 0) return fail(404, "Transaksi tidak ditemukan");
+          if (String(rows[idx].status || "Proses") === "Proses") {
+            restoreTransactionResources(ss, rows[idx]);
+          }
           rows.splice(idx, 1);
           writeAllRows(ss, "Transactions", rows);
           appendAudit(ss, adminSess.email, "DELETE", "Transactions:" + id, "SUCCESS", id);
@@ -3248,9 +3566,10 @@ function doPost(e) {
     if (endpoint === "/admin/announcements" && method === "GET") {
       const anns = readRows(ss, "Announcements");
       const vouchers = readRows(ss, "Vouchers");
+      const voucherIndex = buildVoucherIndex(vouchers);
       return ok({
         items: anns.map(function (a) {
-          return formatAnnouncementAdminOut(a, findVoucherRowForAnnouncement(vouchers, a));
+          return formatAnnouncementAdminOut(a, lookupVoucherInIndex(voucherIndex, a));
         }),
       });
     }

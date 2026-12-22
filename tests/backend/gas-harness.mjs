@@ -55,13 +55,47 @@ export function createGasEnv({ forceLockFail = false, throwOnRead = false } = {}
 
   function createSheet(name) {
     let grid = [];
+    let formatsGrid = [];
+    let clearContentsCalls = 0;
+
+    function trimTrailingEmptyRows() {
+      while (
+        grid.length > 0 &&
+        grid[grid.length - 1].every((cell) => cell === "" || cell === null || cell === undefined)
+      ) {
+        grid.pop();
+        formatsGrid.pop();
+      }
+    }
+
     const sheetObj = {
       name,
       appendRow(row) {
-        grid.push(row.slice());
+        const targetRow = grid.length;
+        const stored = [];
+        for (let c = 0; c < row.length; c++) {
+          const val = row[c];
+          rawWrittenCells.push({ sheet: name, row: targetRow + 1, col: c + 1, value: val });
+          stored.push(typeof val === "string" && val.startsWith("'") ? val.slice(1) : val);
+        }
+        grid.push(stored);
+        formatsGrid.push(row.map(() => "General"));
       },
       clearContents() {
+        clearContentsCalls += 1;
         grid = [];
+        formatsGrid = [];
+      },
+      getLastRow() {
+        trimTrailingEmptyRows();
+        return grid.length;
+      },
+      getLastColumn() {
+        let maxC = 0;
+        for (const r of grid) {
+          if (r.length > maxC) maxC = r.length;
+        }
+        return maxC;
       },
       getDataRange() {
         return {
@@ -69,30 +103,65 @@ export function createGasEnv({ forceLockFail = false, throwOnRead = false } = {}
             if (throwOnReadFlag) {
               throw new Error("Simulated internal spreadsheet failure: secret_sheet_id_123");
             }
+            trimTrailingEmptyRows();
             if (grid.length === 0) return [[""]];
-            return grid.map((r) => r.slice());
+            const cols = sheetObj.getLastColumn() || 1;
+            return grid.map((r) => {
+              const copy = r.slice();
+              while (copy.length < cols) copy.push("");
+              return copy;
+            });
           },
         };
       },
       getRange(startRow, startCol, numRows, numCols) {
         return {
+          setNumberFormats(matrix) {
+            for (let r = 0; r < numRows; r++) {
+              const targetRow = startRow - 1 + r;
+              while (formatsGrid.length <= targetRow) formatsGrid.push([]);
+              for (let c = 0; c < numCols; c++) {
+                const targetCol = startCol - 1 + c;
+                formatsGrid[targetRow][targetCol] = matrix[r][c];
+              }
+            }
+          },
           setValues(matrix) {
             for (let r = 0; r < numRows; r++) {
               const targetRow = startRow - 1 + r;
               while (grid.length <= targetRow) grid.push([]);
+              while (formatsGrid.length <= targetRow) formatsGrid.push([]);
               for (let c = 0; c < numCols; c++) {
                 const targetCol = startCol - 1 + c;
                 const val = matrix[r][c];
                 rawWrittenCells.push({ sheet: name, row: targetRow + 1, col: targetCol + 1, value: val });
-                // Mimic Google Sheets storing leading apostrophe as escaped text
-                grid[targetRow][targetCol] = typeof val === "string" && val.startsWith("'") ? val.slice(1) : val;
+                const fmt = formatsGrid[targetRow][targetCol] || "General";
+                // Real Google Sheets keeps leading apostrophe literally when cell format is "@" (Plain Text)
+                grid[targetRow][targetCol] =
+                  fmt !== "@" && typeof val === "string" && val.startsWith("'") ? val.slice(1) : val;
               }
             }
+          },
+          clearContent() {
+            for (let r = 0; r < numRows; r++) {
+              const targetRow = startRow - 1 + r;
+              if (targetRow >= grid.length) continue;
+              for (let c = 0; c < numCols; c++) {
+                const targetCol = startCol - 1 + c;
+                if (targetCol < grid[targetRow].length) {
+                  grid[targetRow][targetCol] = "";
+                }
+              }
+            }
+            trimTrailingEmptyRows();
           },
         };
       },
       _getRawGrid() {
         return grid;
+      },
+      _getClearContentsCalls() {
+        return clearContentsCalls;
       },
     };
     sheets.set(name, sheetObj);
@@ -142,7 +211,7 @@ export function createGasEnv({ forceLockFail = false, throwOnRead = false } = {}
     getScriptLock() {
       return {
         tryLock(_timeoutMs) {
-          if (lockFailFlag) return false;
+          if (lockFailFlag || lockCount > 0) return false;
           lockCount += 1;
           return true;
         },

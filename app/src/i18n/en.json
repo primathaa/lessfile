@@ -138,6 +138,7 @@
   "cart": {
     "eyebrow": "Order Summary",
     "title": "Order Cart",
+    "panelTitle": "Cart",
     "subtitle": "Review your selected menu items, apply any promo voucher, and confirm your order via WhatsApp.",
     "itemsTitle": "Selected Items",
     "itemBadge": "{count} Items",
@@ -224,7 +225,7 @@
   },
   "voucher": {
     "label": "Voucher Code",
-    "placeholder": "Enter promo code",
+    "placeholder": "Voucher code",
     "applyBtn": "Apply",
     "removeBtn": "Remove",
     "discountLabel": "Voucher Discount",

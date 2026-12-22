@@ -138,6 +138,7 @@
   "cart": {
     "eyebrow": "Ringkasan Pesanan",
     "title": "Keranjang Pesanan",
+    "panelTitle": "Keranjang",
     "subtitle": "Periksa daftar menu, terapkan kode voucher, lalu konfirmasi pesanan ke WhatsApp resmi cabang.",
     "itemsTitle": "Item Pesanan",
     "itemBadge": "{count} Item",
@@ -224,7 +225,7 @@
   },
   "voucher": {
     "label": "Kode Voucher",
-    "placeholder": "Masukkan kode promo",
+    "placeholder": "Kode voucher",
     "applyBtn": "Terapkan",
     "removeBtn": "Lepas",
     "discountLabel": "Diskon Voucher",

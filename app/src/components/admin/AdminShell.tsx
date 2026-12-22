@@ -297,7 +297,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
       {/* Desktop Persistent 240px Sidebar (>= 960px) */}
       <aside
-        className="hidden min-[960px]:flex flex-col sticky top-0 ax-h-dvh p-4 overflow-y-auto"
+        className="ax-thin-scrollbar hidden min-[960px]:flex flex-col sticky top-0 ax-h-dvh p-4 overflow-y-auto"
         style={{
           backgroundColor: 'var(--color-bg-surface)',
           borderRight: '1px solid var(--color-border-subtle)',

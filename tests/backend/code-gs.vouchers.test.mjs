@@ -283,4 +283,310 @@ describe("Voucher Quota, Single-Use, Expiry & Redemptions Enforcement", () => {
       .filter((r) => r.voucher_code === "LIM2");
     assert.equal(redemptions.length, 2);
   });
+
+  it("WIB expiry boundary precision (1 min before passes, 1 min after fails, including native Date cell)", () => {
+    const { env, adminToken } = setupVoucherEnv();
+    // Create voucher expiring 2 minutes from current mock clock in Asia/Jakarta
+    const targetMs = Date.now() + 2 * 60 * 1000;
+    const expStr = env.sandbox.Utilities.formatDate(new Date(targetMs), "Asia/Jakarta", "yyyy-MM-dd HH:mm");
+
+    const created = env.callApi(
+      "/announcements",
+      "POST",
+      {
+        title: "Flash Promo",
+        message: "Kilat 2 menit",
+        category: "voucher",
+        audience: "all",
+        voucher_code: "FLASH5K",
+        discount_type: "fixed",
+        discount_value: 5000,
+        min_order: 20000,
+        max_uses: 10,
+        per_user_limit: 1,
+        expires_at: expStr,
+        active: true,
+      },
+      adminToken,
+    );
+    assert.equal(created.code, 200);
+
+    // 1 minute before deadline -> passes
+    const before = env.callApi("/vouchers/validate", "POST", {
+      voucher_code: "FLASH5K",
+      subtotal: 30000,
+      phone: "081234560101",
+    });
+    assert.equal(before.code, 200);
+
+    // Advance 3 minutes -> past deadline -> fails 400 on both validate and checkout
+    env.advanceClockMs(3 * 60 * 1000);
+    const afterVal = env.callApi("/vouchers/validate", "POST", {
+      voucher_code: "FLASH5K",
+      subtotal: 30000,
+      phone: "081234560101",
+    });
+    assert.equal(afterVal.code, 400);
+    const afterTx = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      voucher_code: "FLASH5K",
+      customer: { name: "Telat", phone: "081234560101" },
+    });
+    assert.equal(afterTx.code, 400);
+
+    // Simulate Google Sheets returning expires_at as a native Date object in Vouchers & Announcements
+    const ss = env.sandbox.SpreadsheetApp.getActiveSpreadsheet();
+    const pastDate = new Date(Date.now() - 60 * 1000);
+    const vSheet = ss.getSheetByName("Vouchers");
+    const vGrid = vSheet._getRawGrid();
+    const vExpCol = vGrid[0].indexOf("expires_at");
+    vGrid[1][vExpCol] = pastDate;
+    const dateExpVal = env.callApi("/vouchers/validate", "POST", {
+      voucher_code: "FLASH5K",
+      subtotal: 30000,
+      phone: "081234560102",
+    });
+    assert.equal(dateExpVal.code, 400);
+  });
+
+  it("Direct POST /transactions voucher rules, WELCOME5K per-member isolation, Guest<->Member & phone prefix anti-bypass, specific 403 over 409, quota restore on Batal/Delete, and unlimited guard", () => {
+    const { env, adminToken } = setupVoucherEnv();
+
+    // Reject creating an unlimited voucher (max_uses=0 AND per_user_limit=0 -> 400)
+    const unlim = env.callApi(
+      "/announcements",
+      "POST",
+      {
+        title: "Unlimited Bad",
+        message: "Should fail",
+        category: "voucher",
+        audience: "all",
+        voucher_code: "UNLIM5K",
+        discount_type: "fixed",
+        discount_value: 5000,
+        max_uses: 0,
+        per_user_limit: 0,
+        active: true,
+      },
+      adminToken,
+    );
+    assert.equal(unlim.code, 400);
+
+    // Percent voucher with max_discount & min_order tested directly on POST /transactions
+    const pctAnn = env.callApi(
+      "/announcements",
+      "POST",
+      {
+        title: "Diskon 50% Cap 10K",
+        message: "Promo",
+        category: "voucher",
+        audience: "all",
+        voucher_code: "CAP10K",
+        discount_type: "percent",
+        discount_value: 50,
+        max_discount: 10000,
+        min_order: 40000,
+        max_uses: 5,
+        per_user_limit: 1,
+        terms: "- Berlaku 1x\n- Minimal Rp 40.000",
+        active: true,
+      },
+      adminToken,
+    );
+    assert.equal(pctAnn.code, 200);
+    // Verify dash-prefixed terms read back cleanly without literal leading apostrophe
+    const pubAnns = env.callApi("/announcements", "GET");
+    const capPub = pubAnns.items.find((a) => a.voucher && a.voucher.code === "CAP10K");
+    assert.equal(capPub.voucher.terms, "- Berlaku 1x\n- Minimal Rp 40.000");
+
+    // Below min_order on checkout -> 400
+    assert.equal(
+      env.callApi("/transactions", "POST", {
+        items: [{ code: "0047", qty: 1 }], // 30,000 < 40,000
+        voucher_code: "CAP10K",
+        customer: { name: "Tamu", phone: "081234567000" },
+      }).code,
+      400,
+    );
+
+    // Above min_order on checkout -> 2x30,000 = 60,000; 50% = 30,000 capped at 10,000 -> amount = 50,000
+    const capTx = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 2 }],
+      voucher_code: "CAP10K",
+      customer: { name: "Tamu", phone: "081234567000" },
+    });
+    assert.equal(capTx.code, 200);
+    assert.equal(capTx.item.discount_idr, 10000);
+    assert.equal(capTx.item.amount, 50000);
+
+    // Phone prefix bypass attempts (+628..., 6208..., 00628...) MUST all be rejected 409!
+    for (const phoneVariant of ["+6281234567000", "62081234567000", "006281234567000", "+62081234567000"]) {
+      const bypass = env.callApi("/transactions", "POST", {
+        items: [{ code: "0047", qty: 2 }],
+        voucher_code: "CAP10K",
+        customer: { name: "Tamu Bypass", phone: phoneVariant },
+      });
+      assert.equal(bypass.code, 409, `Phone variant ${phoneVariant} must be blocked as alreadyUsed`);
+    }
+
+    // Guest -> Member order with same phone also blocked 409!
+    const regGuestPhone = env.callApi("/auth/user/register", "POST", {
+      name: "Ex Tamu",
+      username: "extamu",
+      email: "extamu@example.test",
+      phone: "081234567000",
+      password: "PasswordE1!",
+    });
+    assert.equal(regGuestPhone.code, 200);
+    assert.equal(
+      env.callApi(
+        "/transactions",
+        "POST",
+        {
+          items: [{ code: "0047", qty: 2 }],
+          voucher_code: "CAP10K",
+          customer: { name: "Ex Tamu", phone: "+6281234567000" },
+        },
+        regGuestPhone.token,
+      ).code,
+      409,
+    );
+
+    // Two distinct members can each claim their own WELCOME5K; same member cannot claim twice;
+    // guest/other member trying an exhausted specific voucher gets 403 (NOT 409)
+    const regA = env.callApi("/auth/user/register", "POST", {
+      name: "Member A",
+      username: "membera",
+      email: "membera@example.test",
+      phone: "081100000001",
+      password: "PasswordA1!",
+    });
+    const regB = env.callApi("/auth/user/register", "POST", {
+      name: "Member B",
+      username: "memberb",
+      email: "memberb@example.test",
+      phone: "081100000002",
+      password: "PasswordB1!",
+    });
+    assert.equal(regA.code, 200);
+    assert.equal(regB.code, 200);
+
+    const wA = env.callApi(
+      "/transactions",
+      "POST",
+      {
+        items: [{ code: "0047", qty: 1 }],
+        voucher_code: "WELCOME5K",
+        customer: { name: "Member A", phone: "081100000001" },
+      },
+      regA.token,
+    );
+    assert.equal(wA.code, 200);
+    assert.equal(wA.item.discount_idr, 5000);
+
+    // Member A second claim -> 409
+    const wA2 = env.callApi(
+      "/transactions",
+      "POST",
+      {
+        items: [{ code: "0047", qty: 1 }],
+        voucher_code: "WELCOME5K",
+        customer: { name: "Member A", phone: "081100000001" },
+      },
+      regA.token,
+    );
+    assert.equal(wA2.code, 409);
+
+    // Guest probing WELCOME5K (even after Member A exhausted theirs) -> 403 (NOT 409)
+    const guestProbeWelcome = env.callApi("/vouchers/validate", "POST", {
+      voucher_code: "WELCOME5K",
+      subtotal: 30000,
+      email: "membera@example.test",
+    });
+    assert.equal(guestProbeWelcome.code, 403);
+
+    // Member B claims their own WELCOME5K -> 200
+    const wB = env.callApi(
+      "/transactions",
+      "POST",
+      {
+        items: [{ code: "0047", qty: 1 }],
+        voucher_code: "WELCOME5K",
+        customer: { name: "Member B", phone: "081100000002" },
+      },
+      regB.token,
+    );
+    assert.equal(wB.code, 200);
+    assert.equal(wB.item.discount_idr, 5000);
+
+    // Cancel Member A's order (Proses -> Batal) -> restores WELCOME5K quota & removes redemption so Member A can reuse!
+    const cancelA = env.callApi("/transactions/" + wA.item.id, "PUT", { status: "Batal" }, adminToken);
+    assert.equal(cancelA.code, 200);
+    const wARetry = env.callApi(
+      "/transactions",
+      "POST",
+      {
+        items: [{ code: "0047", qty: 1 }],
+        voucher_code: "WELCOME5K",
+        customer: { name: "Member A", phone: "081100000001" },
+      },
+      regA.token,
+    );
+    assert.equal(wARetry.code, 200);
+
+    // Guest probing CAP10K with a registered member's email via /vouchers/validate ignores member email (no history leak)
+    const regC = env.callApi("/auth/user/register", "POST", {
+      name: "Member C",
+      username: "memberc",
+      email: "memberc@example.test",
+      phone: "081100000003",
+      password: "PasswordC1!",
+    });
+    assert.equal(regC.code, 200);
+    assert.equal(
+      env.callApi(
+        "/transactions",
+        "POST",
+        {
+          items: [{ code: "0047", qty: 2 }],
+          voucher_code: "CAP10K",
+          customer: { name: "Member C", phone: "081100000003" },
+        },
+        regC.token,
+      ).code,
+      200,
+    );
+    // Guest passes Member C's email without token -> ignored, does NOT reveal 409 alreadyUsed
+    const probeC = env.callApi("/vouchers/validate", "POST", {
+      voucher_code: "CAP10K",
+      subtotal: 50000,
+      email: "memberc@example.test",
+    });
+    assert.equal(probeC.code, 200);
+
+    // Editing announcement to a new voucher_code resets used_count to 0
+    const editCode = env.callApi(
+      "/announcements/" + pctAnn.item.id,
+      "PUT",
+      { voucher_code: "NEWCAP10K" },
+      adminToken,
+    );
+    assert.equal(editCode.code, 200);
+    assert.equal(editCode.item.used_count, 0);
+
+    // Rate limit on POST /vouchers/validate (15 allowed, 16th -> 429)
+    for (let i = 0; i < 15; i++) {
+      env.callApi("/vouchers/validate", "POST", {
+        voucher_code: "NOPE" + i,
+        subtotal: 30000,
+        phone: "081777666555",
+      });
+    }
+    const rlVal = env.callApi("/vouchers/validate", "POST", {
+      voucher_code: "NEWCAP10K",
+      subtotal: 50000,
+      phone: "081777666555",
+    });
+    assert.equal(rlVal.code, 429);
+  });
 });

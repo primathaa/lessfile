@@ -51,21 +51,28 @@ export function CartPanelContent({ onNavigateToCart }: CartPanelContentProps) {
 
   return (
     <div className="flex flex-col gap-3.5 min-w-0">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
-          <h2 className="text-[16px] font-bold m-0 truncate" style={{ color: 'var(--color-text-primary)' }}>
-            {t('cart.title')}
+          <h2
+            className="text-[15px] font-extrabold m-0 whitespace-nowrap"
+            style={{ color: 'var(--color-text-primary)' }}
+          >
+            {t('cart.panelTitle')}
           </h2>
-          {totalQty > 0 ? <Badge tone="accent">{t('cart.itemBadge', { count: totalQty })}</Badge> : null}
+          {totalQty > 0 ? (
+            <Badge tone="accent" className="shrink-0 whitespace-nowrap">
+              {t('cart.itemBadge', { count: totalQty })}
+            </Badge>
+          ) : null}
         </div>
         {items.length > 0 ? (
           <button
             type="button"
             onClick={clearCart}
-            className="inline-flex items-center gap-1 min-h-[40px] px-2.5 rounded-[var(--radius-element)] text-[12px] font-semibold cursor-pointer"
+            className="inline-flex items-center gap-1 min-h-[40px] px-2 rounded-[var(--radius-element)] text-[12px] font-semibold cursor-pointer shrink-0 whitespace-nowrap bg-transparent border-0"
             style={{ color: 'var(--color-text-secondary)' }}
           >
-            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>{t('cart.clearCart')}</span>
           </button>
         ) : null}
