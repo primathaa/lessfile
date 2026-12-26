@@ -38,7 +38,7 @@ Dokumen ini merangkum hasil eksekusi otomatis **Phase 3 (`P3-01` s/d `P3-04`)** 
    - Klik **Deploy → Manage deployments → Edit (ikon pensil)** pada deployment aktif.
    - Pada dropdown **Version**, pilih **New version** → klik **Deploy**.
    - Pastikan URL Web App tetap:
-     `https://script.google.com/macros/s/AKfycbwGMGC7AeHJ4wJCiknENoNW3SmXdMpHrJl2f0MKFARIXccekHgBrfZdAhV7zinK50muGw/exec`
+     `https://script.google.com/macros/s/AKfycbwXthdT8Tvvrkk9nFws87WpMpIJvQpamkaGNMB_YO7CmDXW7phcUEfKxyT9Tx1hatgZ/exec`
 
 ### Langkah B — Cutover Frontend & Pembersihan Legacy (`P3-06` & `P3-07`, Menunggu Persetujuan Pemilik)
 Setelah Langkah A selesai dikonfirmasi Pemilik:

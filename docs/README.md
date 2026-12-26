@@ -5,7 +5,7 @@
 **Lokasi kerja:** `/home/primatha/youragen/lessfile/projek`
 **Live storefront:** https://primathaa.github.io/lessfile/
 **Backend:** Google Apps Script + Google Sheets (8 tab), URL target:
-`https://script.google.com/macros/s/AKfycbwGMGC7AeHJ4wJCiknENoNW3SmXdMpHrJl2f0MKFARIXccekHgBrfZdAhV7zinK50muGw/exec`
+`https://script.google.com/macros/s/AKfycbwXthdT8Tvvrkk9nFws87WpMpIJvQpamkaGNMB_YO7CmDXW7phcUEfKxyT9Tx1hatgZ/exec`
 
 ---
 

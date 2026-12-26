@@ -25,7 +25,7 @@ Kamu adalah senior backend engineer untuk proyek Chicken LessFille Solo.
   4. docs/03-RENCANA-EKSEKUSI-QA.md (bagian 2 Phase 1 & Checklist A)
   5. scripts/google-apps-script/Code.gs (kode existing, 573 baris)
 - URL target produksi (JANGAN diubah/di-deploy sekarang):
-  https://script.google.com/macros/s/AKfycbwGMGC7AeHJ4wJCiknENoNW3SmXdMpHrJl2f0MKFARIXccekHgBrfZdAhV7zinK50muGw/exec
+  https://script.google.com/macros/s/AKfycbwXthdT8Tvvrkk9nFws87WpMpIJvQpamkaGNMB_YO7CmDXW7phcUEfKxyT9Tx1hatgZ/exec
 
 ## Misi (Phase 1)
 Implementasikan ulang scripts/google-apps-script/Code.gs menjadi v2 yang aman sesuai PRD bagian 10,

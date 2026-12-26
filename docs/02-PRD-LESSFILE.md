@@ -82,7 +82,7 @@ Jika jaringan/server gagal: tidak ada pembukaan WhatsApp; tampilkan error inline
 
 - Migrasi penuh frontend ke **React + TypeScript + Vite + Tailwind CSS v4** sebagai SPA statis kompatibel GitHub Pages, base path `/lessfile/`.
 - Hardening `scripts/google-apps-script/Code.gs` dan tetap memakai **8 tab Google Sheets**: `AdminAuth`, `Products`, `Transactions`, `Schedules`, `Users`, `Announcements`, `Settings`, `AuditLog`.
-- Satu URL backend target: `https://script.google.com/macros/s/AKfycbwGMGC7AeHJ4wJCiknENoNW3SmXdMpHrJl2f0MKFARIXccekHgBrfZdAhV7zinK50muGw/exec` (dikonfigurasi via `VITE_API_URL`).
+- Satu URL backend target: `https://script.google.com/macros/s/AKfycbwXthdT8Tvvrkk9nFws87WpMpIJvQpamkaGNMB_YO7CmDXW7phcUEfKxyT9Tx1hatgZ/exec` (dikonfigurasi via `VITE_API_URL`).
 - Design system Astryx terpadu: Bloodwine `#780115`, Sunflare `#F7B638`, Plus Jakarta Sans, Lucide, Light/Dark.
 - Storefront lengkap (katalog, varian, upgrade, cart/voucher sinkron, checkout WhatsApp anti-fallback, lacak pesanan, portal member).
 - 8 modul admin lengkap + login split + audit log + CSV import/export + kalender shift + chart.
