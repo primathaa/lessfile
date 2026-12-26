@@ -589,4 +589,611 @@ describe("Voucher Quota, Single-Use, Expiry & Redemptions Enforcement", () => {
     });
     assert.equal(rlVal.code, 429);
   });
+
+  it("Blocks phone prefix bypass (008/00062/+62/6208) including legacy non-canonical VoucherRedemptions rows", () => {
+    const { env, adminToken } = setupVoucherEnv();
+    const ss = env.sandbox.SpreadsheetApp.getActiveSpreadsheet();
+
+    assert.equal(
+      env.callApi(
+        "/announcements",
+        "POST",
+        {
+          title: "Anti Bypass Prefix",
+          message: "Promo",
+          category: "voucher",
+          audience: "all",
+          voucher_code: "NOPFX5K",
+          discount_type: "fixed",
+          discount_value: 5000,
+          min_order: 15000,
+          max_uses: 10,
+          per_user_limit: 1,
+          active: true,
+        },
+        adminToken,
+      ).code,
+      200,
+    );
+
+    // Redeem with canonical 08...
+    const first = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      voucher_code: "NOPFX5K",
+      customer: { name: "Pelanggan Prefix", phone: "08123456789" },
+    });
+    assert.equal(first.code, 200);
+
+    // Repeat with non-canonical prefix variants -> 409 alreadyUsed on both validate & checkout
+    const variants = ["008123456789", "000628123456789", "+62 812-3456-789", "6208123456789", "0008123456789"];
+    for (const v of variants) {
+      const valRes = env.callApi("/vouchers/validate", "POST", {
+        voucher_code: "NOPFX5K",
+        subtotal: 30000,
+        phone: v,
+      });
+      assert.equal(valRes.code, 409, `validate must reject ${v} with 409`);
+      assert.equal(valRes.meta && valRes.meta.reason, "alreadyUsed");
+
+      const txRes = env.callApi("/transactions", "POST", {
+        items: [{ code: "0047", qty: 1 }],
+        voucher_code: "NOPFX5K",
+        customer: { name: "Pelanggan Prefix", phone: v },
+      });
+      assert.equal(txRes.code, 409, `checkout must reject ${v} with 409`);
+    }
+
+    // Legacy VoucherRedemptions rows stored with non-canonical prefixes must ALSO be matched canonically
+    const reds = env.sandbox.readRows(ss, "VoucherRedemptions");
+    reds.unshift(
+      {
+        id: "VRD_LEGACY_1",
+        voucher_code: "NOPFX5K",
+        announcement_id: "",
+        order_id: "TX_LEGACY_1",
+        customer_key: "phone:0006281399998888",
+        redeemed_at: new Date().toISOString(),
+      },
+      {
+        id: "VRD_LEGACY_2",
+        voucher_code: "NOPFX5K",
+        announcement_id: "",
+        order_id: "TX_LEGACY_2",
+        customer_key: "0081377776666",
+        redeemed_at: new Date().toISOString(),
+      },
+    );
+    env.sandbox.writeAllRows(ss, "VoucherRedemptions", reds);
+
+    const legacyVal1 = env.callApi("/vouchers/validate", "POST", {
+      voucher_code: "NOPFX5K",
+      subtotal: 30000,
+      phone: "081399998888",
+    });
+    assert.equal(legacyVal1.code, 409);
+    assert.equal(legacyVal1.meta && legacyVal1.meta.reason, "alreadyUsed");
+
+    const legacyTx2 = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      voucher_code: "NOPFX5K",
+      customer: { name: "Legacy 2", phone: "+62 813-7777-6666" },
+    });
+    assert.equal(legacyTx2.code, 409);
+  });
+
+  it("Blocks WELCOME5K reuse across legacy duplicate-phone accounts while allowing distinct-phone accounts", () => {
+    const { env } = setupVoucherEnv();
+    const ss = env.sandbox.SpreadsheetApp.getActiveSpreadsheet();
+    const pwdHash = env.sandbox.hashPassword("LegacyPass1!");
+    const nowIso = new Date().toISOString();
+    const expFuture = "2099-12-31";
+
+    // Inject two legacy accounts sharing the same canonical phone + two separate WELCOME5K announcements/vouchers
+    const users = env.sandbox.readRows(ss, "Users");
+    users.unshift(
+      {
+        id: "USR_LEG_A",
+        name: "Legacy Dup A",
+        email: "legdupa@example.test",
+        username: "legdupa",
+        password_hash: pwdHash,
+        phone: "081211112222",
+        address: "",
+        saved_addresses: "[]",
+        branch: "",
+        status: "Aktif",
+        last_login: nowIso,
+      },
+      {
+        id: "USR_LEG_B",
+        name: "Legacy Dup B",
+        email: "legdupb@example.test",
+        username: "legdupb",
+        password_hash: pwdHash,
+        phone: "+62 812-1111-2222",
+        address: "",
+        saved_addresses: "[]",
+        branch: "",
+        status: "Aktif",
+        last_login: nowIso,
+      },
+    );
+    env.sandbox.writeAllRows(ss, "Users", users);
+
+    const anns = env.sandbox.readRows(ss, "Announcements");
+    const annA = {
+      id: "ANN_LEG_W1",
+      title: "Welcome Legacy A",
+      message: "WELCOME5K A",
+      category: "milestone",
+      audience: "specific",
+      target_emails: "legdupa@example.test",
+      voucher_code: "WELCOME5K",
+      discount_type: "fixed",
+      discount_value: 5000,
+      max_discount: 5000,
+      min_order: 15000,
+      max_uses: 1,
+      used_count: 0,
+      per_user_limit: 1,
+      expires_at: expFuture,
+      terms: "1x per pelanggan",
+      voucher_status: "Aktif",
+      active: true,
+      created_at: nowIso,
+      created_by: "system",
+    };
+    const annB = Object.assign({}, annA, {
+      id: "ANN_LEG_W2",
+      title: "Welcome Legacy B",
+      message: "WELCOME5K B",
+      target_emails: "legdupb@example.test",
+    });
+    anns.unshift(annA, annB);
+    env.sandbox.writeAllRows(ss, "Announcements", anns);
+    env.sandbox.syncVoucherRowFromAnnouncement(ss, annA, "");
+    env.sandbox.syncVoucherRowFromAnnouncement(ss, annB, "");
+
+    // Register a 3rd account with a DIFFERENT phone
+    const regOther = env.callApi("/auth/user/register", "POST", {
+      name: "Other Member",
+      username: "othermem",
+      email: "othermem@example.test",
+      phone: "081299990000",
+      password: "PasswordO1!",
+    });
+    assert.equal(regOther.code, 200);
+
+    // Login as legacy account A and redeem WELCOME5K -> 200
+    const loginA = env.callApi("/auth/user/login", "POST", {
+      identifier: "legdupa@example.test",
+      password: "LegacyPass1!",
+    });
+    assert.equal(loginA.code, 200);
+
+    const txA = env.callApi(
+      "/transactions",
+      "POST",
+      {
+        items: [{ code: "0047", qty: 1 }],
+        voucher_code: "WELCOME5K",
+        customer: { name: "Legacy Dup A", phone: "081211112222" },
+      },
+      loginA.token,
+    );
+    assert.equal(txA.code, 200);
+
+    // Login as legacy account B (same phone, different announcement_id): MUST be blocked & hidden!
+    const loginB = env.callApi("/auth/user/login", "POST", {
+      identifier: "legdupb@example.test",
+      password: "LegacyPass1!",
+    });
+    assert.equal(loginB.code, 200);
+
+    const vListB = env.callApi("/vouchers", "GET", {}, loginB.token);
+    assert.equal(vListB.code, 200);
+    assert.equal(
+      vListB.items.some((v) => v.code === "WELCOME5K"),
+      false,
+      "Legacy duplicate-phone account B must NOT see WELCOME5K in GET /vouchers",
+    );
+
+    const aListB = env.callApi("/announcements", "GET", {}, loginB.token);
+    assert.equal(aListB.code, 200);
+    assert.equal(
+      aListB.items.some((a) => a.voucher_code === "WELCOME5K"),
+      false,
+      "Legacy duplicate-phone account B must NOT see WELCOME5K in GET /announcements",
+    );
+
+    const valB = env.callApi(
+      "/vouchers/validate",
+      "POST",
+      { voucher_code: "WELCOME5K", subtotal: 30000 },
+      loginB.token,
+    );
+    assert.equal(valB.code, 409);
+    assert.equal(valB.meta && valB.meta.reason, "alreadyUsed");
+
+    const txB = env.callApi(
+      "/transactions",
+      "POST",
+      {
+        items: [{ code: "0047", qty: 1 }],
+        voucher_code: "WELCOME5K",
+        customer: { name: "Legacy Dup B", phone: "081277778888" },
+      },
+      loginB.token,
+    );
+    assert.equal(txB.code, 409);
+
+    // 3rd account with a DIFFERENT phone can still redeem their own WELCOME5K -> 200
+    const txOther = env.callApi(
+      "/transactions",
+      "POST",
+      {
+        items: [{ code: "0047", qty: 1 }],
+        voucher_code: "WELCOME5K",
+        customer: { name: "Other Member", phone: "081299990000" },
+      },
+      regOther.token,
+    );
+    assert.equal(txOther.code, 200);
+  });
+
+  it("Includes memberSess.user.phone in voucher checks and records profile phone + checkout phone + email in redemptions", () => {
+    const { env, adminToken } = setupVoucherEnv();
+    const ss = env.sandbox.SpreadsheetApp.getActiveSpreadsheet();
+
+    assert.equal(
+      env.callApi(
+        "/announcements",
+        "POST",
+        {
+          title: "Promo Member Phone",
+          message: "1x per pelanggan",
+          category: "voucher",
+          audience: "all",
+          voucher_code: "MEMPHONE",
+          discount_type: "fixed",
+          discount_value: 5000,
+          min_order: 15000,
+          max_uses: 10,
+          per_user_limit: 1,
+          active: true,
+        },
+        adminToken,
+      ).code,
+      200,
+    );
+
+    // Case A: Guest redeems with phone P -> Member with profile phone P cannot see or reuse even without body.phone or with phone Q
+    const phoneP = "081230001111";
+    const phoneQ = "081230002222";
+    const guestTx = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      voucher_code: "MEMPHONE",
+      customer: { name: "Tamu P", phone: phoneP },
+    });
+    assert.equal(guestTx.code, 200);
+
+    const regP = env.callApi("/auth/user/register", "POST", {
+      name: "Member P",
+      username: "memberp",
+      email: "memberp@example.test",
+      phone: phoneP,
+      password: "PasswordP1!",
+    });
+    assert.equal(regP.code, 200);
+
+    // GET /vouchers and GET /announcements without body.phone must hide MEMPHONE
+    const vouchersForP = env.callApi("/vouchers", "GET", {}, regP.token);
+    assert.equal(vouchersForP.code, 200);
+    assert.equal(vouchersForP.items.some((v) => v.code === "MEMPHONE"), false);
+
+    const annsForP = env.callApi("/announcements", "GET", {}, regP.token);
+    assert.equal(annsForP.code, 200);
+    assert.equal(annsForP.items.some((a) => a.voucher_code === "MEMPHONE"), false);
+
+    // POST /vouchers/validate with member token (no phone, and with 2nd phone Q) -> 409 alreadyUsed
+    const valPNoPhone = env.callApi(
+      "/vouchers/validate",
+      "POST",
+      { voucher_code: "MEMPHONE", subtotal: 30000 },
+      regP.token,
+    );
+    assert.equal(valPNoPhone.code, 409);
+    assert.equal(valPNoPhone.meta && valPNoPhone.meta.reason, "alreadyUsed");
+
+    const valPWithQ = env.callApi(
+      "/vouchers/validate",
+      "POST",
+      { voucher_code: "MEMPHONE", subtotal: 30000, phone: phoneQ },
+      regP.token,
+    );
+    assert.equal(valPWithQ.code, 409);
+    assert.equal(valPWithQ.meta && valPWithQ.meta.reason, "alreadyUsed");
+
+    // POST /transactions with member token and 2nd phone Q -> 409
+    const txPWithQ = env.callApi(
+      "/transactions",
+      "POST",
+      {
+        items: [{ code: "0047", qty: 1 }],
+        voucher_code: "MEMPHONE",
+        customer: { name: "Member P", phone: phoneQ },
+      },
+      regP.token,
+    );
+    assert.equal(txPWithQ.code, 409);
+
+    // Case B: Fresh member M2 (profile phone P2) redeems using 2nd phone Q2 -> customer_key records P2, Q2, and email
+    const phoneP2 = "081240001111";
+    const phoneQ2 = "081240002222";
+    const regM2 = env.callApi("/auth/user/register", "POST", {
+      name: "Member Dua",
+      username: "memberdua",
+      email: "memberdua@example.test",
+      phone: phoneP2,
+      password: "PasswordD2!",
+    });
+    assert.equal(regM2.code, 200);
+
+    const txM2 = env.callApi(
+      "/transactions",
+      "POST",
+      {
+        items: [{ code: "0047", qty: 1 }],
+        voucher_code: "MEMPHONE",
+        customer: { name: "Member Dua", phone: "+62 812-4000-2222" },
+      },
+      regM2.token,
+    );
+    assert.equal(txM2.code, 200);
+
+    const redRow = env.sandbox
+      .readRows(ss, "VoucherRedemptions")
+      .find((r) => r.order_id === txM2.item.id);
+    assert.ok(redRow, "Redemption row must be recorded");
+    const tokens = String(redRow.customer_key || "").split("|");
+    assert.ok(tokens.includes("phone:" + phoneP2), "customer_key must include profile phone P2");
+    assert.ok(tokens.includes("phone:" + phoneQ2), "customer_key must include checkout phone Q2");
+    assert.ok(tokens.includes("email:memberdua@example.test"), "customer_key must include member email");
+
+    // Subsequent attempts via P2 or Q2 as guest or member -> 409
+    assert.equal(
+      env.callApi("/transactions", "POST", {
+        items: [{ code: "0047", qty: 1 }],
+        voucher_code: "MEMPHONE",
+        customer: { name: "Guest P2", phone: phoneP2 },
+      }).code,
+      409,
+    );
+    assert.equal(
+      env.callApi("/transactions", "POST", {
+        items: [{ code: "0047", qty: 1 }],
+        voucher_code: "MEMPHONE",
+        customer: { name: "Guest Q2", phone: phoneQ2 },
+      }).code,
+      409,
+    );
+    assert.equal(
+      env.callApi(
+        "/transactions",
+        "POST",
+        {
+          items: [{ code: "0047", qty: 1 }],
+          voucher_code: "MEMPHONE",
+          customer: { name: "Member Dua", phone: "081240009999" },
+        },
+        regM2.token,
+      ).code,
+      409,
+    );
+  });
+
+  it("Enforces shared anon rate-limit bucket on POST /vouchers/validate and prevents prefix or member phone bucket-splitting", () => {
+    const { env } = setupVoucherEnv();
+
+    // 1. Anonymous requests without token/phone/email across 15 DIFFERENT codes share one "anon" bucket
+    for (let i = 0; i < 15; i++) {
+      const r = env.callApi("/vouchers/validate", "POST", {
+        voucher_code: "ANONCODE" + i,
+        subtotal: 30000,
+      });
+      assert.notEqual(r.code, 429, `Anon request #${i + 1} must not be rate limited`);
+    }
+    const anon16 = env.callApi("/vouchers/validate", "POST", {
+      voucher_code: "BRANDNEWCODE16",
+      subtotal: 30000,
+    });
+    assert.equal(anon16.code, 429, "16th anonymous request with a new code must return 429");
+
+    // 2. Phone prefix variants for the same guest number share one bucket
+    const phoneVariants = [
+      "081288887777",
+      "0081288887777",
+      "0006281288887777",
+      "+62 812-8888-7777",
+      "62081288887777",
+    ];
+    for (let i = 0; i < 15; i++) {
+      const r = env.callApi("/vouchers/validate", "POST", {
+        voucher_code: "PFXCODE" + i,
+        subtotal: 30000,
+        phone: phoneVariants[i % phoneVariants.length],
+      });
+      assert.notEqual(r.code, 429, `Phone variant request #${i + 1} must not be rate limited`);
+    }
+    const pfx16 = env.callApi("/vouchers/validate", "POST", {
+      voucher_code: "PFXCODE15",
+      subtotal: 30000,
+      phone: "00081288887777",
+    });
+    assert.equal(pfx16.code, 429, "16th request across prefix variants of same phone must return 429");
+
+    // 3. Authenticated member cannot split rate limit bucket by rotating body.phone/body.email
+    const regRl = env.callApi("/auth/user/register", "POST", {
+      name: "Member RL",
+      username: "memberrl",
+      email: "memberrl@example.test",
+      phone: "081266665555",
+      password: "PasswordRL1!",
+    });
+    assert.equal(regRl.code, 200);
+
+    for (let i = 0; i < 15; i++) {
+      const r = env.callApi(
+        "/vouchers/validate",
+        "POST",
+        {
+          voucher_code: "MEMRL" + i,
+          subtotal: 30000,
+          phone: "08126666" + String(1000 + i),
+          email: "fake" + i + "@example.test",
+        },
+        regRl.token,
+      );
+      assert.notEqual(r.code, 429, `Member request #${i + 1} must not be rate limited`);
+    }
+    const mem16 = env.callApi(
+      "/vouchers/validate",
+      "POST",
+      {
+        voucher_code: "MEMRL15",
+        subtotal: 30000,
+        phone: "081266669999",
+      },
+      regRl.token,
+    );
+    assert.equal(mem16.code, 429, "16th request by member rotating body.phone must return 429");
+  });
+
+  it("Reactivates exhausted announcement & voucher consistently when max_uses is raised via PUT /announcements/:id", () => {
+    const { env, adminToken } = setupVoucherEnv();
+    const ss = env.sandbox.SpreadsheetApp.getActiveSpreadsheet();
+    const futureExp = "2099-12-31 23:59";
+
+    const created = env.callApi(
+      "/announcements",
+      "POST",
+      {
+        title: "Promo Reaktivasi",
+        message: "Kuota terbatas",
+        category: "voucher",
+        audience: "all",
+        voucher_code: "REACT5K",
+        discount_type: "fixed",
+        discount_value: 5000,
+        min_order: 15000,
+        max_uses: 1,
+        per_user_limit: 1,
+        expires_at: futureExp,
+        active: true,
+      },
+      adminToken,
+    );
+    assert.equal(created.code, 200);
+    const annId = created.item.id;
+
+    // Exhaust quota (used_count=1, max_uses=1 -> Habis)
+    const tx1 = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      voucher_code: "REACT5K",
+      customer: { name: "Buyer 1", phone: "081210000001" },
+    });
+    assert.equal(tx1.code, 200);
+
+    let vRow = env.sandbox.readRows(ss, "Vouchers").find((v) => v.code === "REACT5K");
+    let aRow = env.sandbox.readRows(ss, "Announcements").find((a) => a.id === annId);
+    assert.equal(vRow.status, "Habis");
+    assert.equal(aRow.voucher_status, "Habis");
+    assert.equal(env.callApi("/vouchers", "GET").items.some((v) => v.code === "REACT5K"), false);
+
+    // 1. active: false MUST NOT become Aktif (remains Nonaktif, used_count preserved)
+    const putInactive = env.callApi(
+      "/announcements/" + annId,
+      "PUT",
+      { max_uses: 3, active: false, expires_at: futureExp },
+      adminToken,
+    );
+    assert.equal(putInactive.code, 200);
+    assert.equal(putInactive.item.voucher_status, "Nonaktif");
+    assert.equal(putInactive.item.used_count, 1);
+    assert.equal(env.sandbox.readRows(ss, "Vouchers").find((v) => v.code === "REACT5K").status, "Nonaktif");
+    assert.equal(env.sandbox.readRows(ss, "Announcements").find((a) => a.id === annId).voucher_status, "Nonaktif");
+
+    // 2. Past expires_at MUST NOT become Aktif (becomes Kadaluarsa, used_count preserved)
+    const putExpired = env.callApi(
+      "/announcements/" + annId,
+      "PUT",
+      { max_uses: 3, active: true, expires_at: "2020-01-01" },
+      adminToken,
+    );
+    assert.equal(putExpired.code, 200);
+    assert.equal(putExpired.item.voucher_status, "Kadaluarsa");
+    assert.equal(putExpired.item.used_count, 1);
+    assert.equal(env.sandbox.readRows(ss, "Vouchers").find((v) => v.code === "REACT5K").status, "Kadaluarsa");
+    assert.equal(env.sandbox.readRows(ss, "Announcements").find((a) => a.id === annId).voucher_status, "Kadaluarsa");
+
+    // 3. max_uses <= used_count MUST NOT become Aktif (becomes Habis, used_count preserved)
+    const putStillExhausted = env.callApi(
+      "/announcements/" + annId,
+      "PUT",
+      { max_uses: 1, active: true, expires_at: futureExp },
+      adminToken,
+    );
+    assert.equal(putStillExhausted.code, 200);
+    assert.equal(putStillExhausted.item.voucher_status, "Habis");
+    assert.equal(putStillExhausted.item.used_count, 1);
+    assert.equal(env.sandbox.readRows(ss, "Vouchers").find((v) => v.code === "REACT5K").status, "Habis");
+    assert.equal(env.sandbox.readRows(ss, "Announcements").find((a) => a.id === annId).voucher_status, "Habis");
+
+    // 4. Valid reactivation: active: true, unexpired, max_uses=3 > used_count=1 -> BOTH sheets become Aktif, used_count stays 1
+    const putReactivate = env.callApi(
+      "/announcements/" + annId,
+      "PUT",
+      { max_uses: 3, active: true, expires_at: futureExp },
+      adminToken,
+    );
+    assert.equal(putReactivate.code, 200);
+    assert.equal(putReactivate.item.voucher_status, "Aktif");
+    assert.equal(putReactivate.item.used_count, 1);
+    assert.equal(putReactivate.item.max_uses, 3);
+
+    vRow = env.sandbox.readRows(ss, "Vouchers").find((v) => v.code === "REACT5K");
+    aRow = env.sandbox.readRows(ss, "Announcements").find((a) => a.id === annId);
+    assert.equal(vRow.status, "Aktif");
+    assert.equal(Number(vRow.used_count), 1);
+    assert.equal(Number(vRow.max_uses), 3);
+    assert.equal(aRow.voucher_status, "Aktif");
+    assert.equal(Number(aRow.used_count), 1);
+    assert.equal(Number(aRow.max_uses), 3);
+
+    // Reappears in GET /vouchers and can be redeemed by 2 more distinct customers (total 3), then 4th fails 409
+    assert.equal(env.callApi("/vouchers", "GET").items.some((v) => v.code === "REACT5K"), true);
+
+    assert.equal(
+      env.callApi("/transactions", "POST", {
+        items: [{ code: "0047", qty: 1 }],
+        voucher_code: "REACT5K",
+        customer: { name: "Buyer 2", phone: "081210000002" },
+      }).code,
+      200,
+    );
+    assert.equal(
+      env.callApi("/transactions", "POST", {
+        items: [{ code: "0047", qty: 1 }],
+        voucher_code: "REACT5K",
+        customer: { name: "Buyer 3", phone: "081210000003" },
+      }).code,
+      200,
+    );
+    const tx4 = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      voucher_code: "REACT5K",
+      customer: { name: "Buyer 4", phone: "081210000004" },
+    });
+    assert.equal(tx4.code, 409);
+  });
 });

@@ -796,4 +796,381 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     assert.equal(env.getLockCount(), 0);
     env.setThrowOnRead(false);
   });
+
+  it("normalizePhone() canonicalizes Indonesian mobile variants idempotently and rejects invalid inputs", () => {
+    const env = createGasEnv();
+    const norm = env.sandbox.normalizePhone;
+
+    const validVariants = [
+      "008123456789",
+      "000628123456789",
+      "+62 812-3456-789",
+      "6208123456789",
+      "08123456789",
+      "8123456789",
+      8123456789,
+      "0008123456789",
+      "62628123456789",
+      "+62 (0)812 3456 789",
+    ];
+    for (const v of validVariants) {
+      const out = norm(v);
+      assert.equal(out, "08123456789", `Expected ${String(v)} -> 08123456789, got ${out}`);
+      assert.equal(norm(out), out, `normalizePhone must be idempotent for ${out}`);
+    }
+
+    // Boundary lengths: 9 digits (08 + 7) and 15 digits (08 + 13)
+    assert.equal(norm("081234567"), "081234567");
+    assert.equal(norm("081234567890123"), "081234567890123");
+
+    const invalidInputs = [
+      "",
+      "   ",
+      null,
+      undefined,
+      "0000000000",
+      "abc-def-ghi",
+      "08123456", // 8 digits (too short)
+      "0812345678901234", // 16 digits (too long)
+      "02112345678", // landline, not mobile 08...
+      "+622112345678", // landline with +62
+      "07123456789", // non-08 prefix
+    ];
+    for (const bad of invalidInputs) {
+      assert.equal(norm(bad), null, `Expected invalid input ${String(bad)} -> null`);
+    }
+  });
+
+  it("Enforces unique canonical phone (409) on register, profile update, admin user create/update, including legacy formats", () => {
+    const { env, adminToken } = setupReadyEnv();
+    const ss = env.sandbox.SpreadsheetApp.getActiveSpreadsheet();
+
+    // Register first member with canonical phone
+    const reg1 = env.callApi("/auth/user/register", "POST", {
+      name: "Member Satu",
+      username: "memsatu",
+      email: "memsatu@example.test",
+      phone: "08123456789",
+      password: "Password1!",
+    });
+    assert.equal(reg1.code, 200);
+    assert.equal(reg1.user.phone, "08123456789");
+
+    const usersBefore = env.sandbox.readRows(ss, "Users").length;
+    const annsBefore = env.sandbox.readRows(ss, "Announcements").length;
+    const vouchersBefore = env.sandbox.readRows(ss, "Vouchers").length;
+
+    // Duplicate registration with different prefix variants -> 409 with zero side effects
+    for (const dupPhone of ["+62 812-3456-789", "000628123456789", "008123456789", "6208123456789"]) {
+      const regDup = env.callApi("/auth/user/register", "POST", {
+        name: "Member Duplikat",
+        username: "memdup" + dupPhone.replace(/\D/g, "").slice(-4),
+        email: "dup_" + dupPhone.replace(/\D/g, "").slice(0, 6) + "@example.test",
+        phone: dupPhone,
+        password: "Password2!",
+      });
+      assert.equal(regDup.code, 409, `Duplicate phone ${dupPhone} must be rejected 409`);
+      assert.equal(regDup.token, undefined, "Rejected registration must not issue session token");
+    }
+    assert.equal(env.sandbox.readRows(ss, "Users").length, usersBefore);
+    assert.equal(env.sandbox.readRows(ss, "Announcements").length, annsBefore);
+    assert.equal(env.sandbox.readRows(ss, "Vouchers").length, vouchersBefore);
+
+    // Inject legacy user rows with raw numeric phone & old +62 format directly into Users sheet
+    const legacyUsers = env.sandbox.readRows(ss, "Users");
+    legacyUsers.push(
+      {
+        id: "USR_LEG_NUM",
+        name: "Legacy Numeric",
+        email: "legnum@example.test",
+        username: "legnum",
+        password_hash: "",
+        phone: 81299887766,
+        address: "",
+        saved_addresses: "[]",
+        branch: "",
+        status: "Aktif",
+        last_login: "",
+      },
+      {
+        id: "USR_LEG_FMT",
+        name: "Legacy Formatted",
+        email: "legfmt@example.test",
+        username: "legfmt",
+        password_hash: "",
+        phone: "+62 813-5555-666",
+        address: "",
+        saved_addresses: "[]",
+        branch: "",
+        status: "Aktif",
+        last_login: "",
+      },
+    );
+    env.sandbox.writeAllRows(ss, "Users", legacyUsers);
+
+    const regVsNum = env.callApi("/auth/user/register", "POST", {
+      name: "Clash Numeric",
+      username: "clashnum",
+      email: "clashnum@example.test",
+      phone: "081299887766",
+      password: "Password3!",
+    });
+    assert.equal(regVsNum.code, 409);
+
+    const regVsFmt = env.callApi("/auth/user/register", "POST", {
+      name: "Clash Formatted",
+      username: "clashfmt",
+      email: "clashfmt@example.test",
+      phone: "008135555666",
+      password: "Password4!",
+    });
+    assert.equal(regVsFmt.code, 409);
+
+    // PUT /auth/user/profile rejects another user's phone (409, sheet unchanged)
+    const profConflict = env.callApi(
+      "/auth/user/profile",
+      "PUT",
+      { phone: "0006281299887766" },
+      reg1.token,
+    );
+    assert.equal(profConflict.code, 409);
+    const afterConflict = env.sandbox.readRows(ss, "Users").find((u) => u.email === "memsatu@example.test");
+    assert.equal(afterConflict.phone, "08123456789");
+
+    // PUT /auth/user/profile allows saving own phone in a different prefix format -> 200 canonical
+    const profOwn = env.callApi(
+      "/auth/user/profile",
+      "PUT",
+      { phone: "+62 812-3456-789" },
+      reg1.token,
+    );
+    assert.equal(profOwn.code, 200);
+    assert.equal(profOwn.user.phone, "08123456789");
+
+    // PUT /auth/user/profile allows clearing phone to empty string -> 200
+    const profClear = env.callApi("/auth/user/profile", "PUT", { phone: "" }, reg1.token);
+    assert.equal(profClear.code, 200);
+    assert.equal(profClear.user.phone, "");
+
+    // POST /admin/users rejects duplicate phone (409) and allows multiple accounts with empty phone (200)
+    const adminDup = env.callApi(
+      "/admin/users",
+      "POST",
+      { name: "Admin Dup", email: "admindup@example.test", phone: "0081299887766" },
+      adminToken,
+    );
+    assert.equal(adminDup.code, 409);
+
+    const emptyA = env.callApi(
+      "/admin/users",
+      "POST",
+      { name: "Empty Phone A", email: "emptya@example.test", phone: "" },
+      adminToken,
+    );
+    const emptyB = env.callApi(
+      "/admin/users",
+      "POST",
+      { name: "Empty Phone B", email: "emptyb@example.test", phone: "   " },
+      adminToken,
+    );
+    assert.equal(emptyA.code, 200);
+    assert.equal(emptyB.code, 200);
+
+    // PUT /users/:id rejects duplicate phone (409), allows own phone variant (200), allows clearing (200)
+    const putDup = env.callApi(
+      "/users/" + emptyA.item.id,
+      "PUT",
+      { phone: "08135555666" },
+      adminToken,
+    );
+    assert.equal(putDup.code, 409);
+
+    const putAssign = env.callApi(
+      "/users/" + emptyA.item.id,
+      "PUT",
+      { phone: "081566667777" },
+      adminToken,
+    );
+    assert.equal(putAssign.code, 200);
+    assert.equal(putAssign.item.phone, "081566667777");
+
+    const putOwnVariant = env.callApi(
+      "/users/" + emptyA.item.id,
+      "PUT",
+      { phone: "0006281566667777" },
+      adminToken,
+    );
+    assert.equal(putOwnVariant.code, 200);
+    assert.equal(putOwnVariant.item.phone, "081566667777");
+
+    const putClear = env.callApi(
+      "/users/" + emptyA.item.id,
+      "PUT",
+      { phone: "" },
+      adminToken,
+    );
+    assert.equal(putClear.code, 200);
+    assert.equal(putClear.item.phone, "");
+  });
+
+  it("Enforces online order quantity limits (MAX_ITEM_QTY=20, MAX_ORDER_TOTAL_QTY=30) with zero side effects", () => {
+    const { env, adminToken } = setupReadyEnv();
+    const ss = env.sandbox.SpreadsheetApp.getActiveSpreadsheet();
+
+    // Raise stock to 50 for both products so limits are tested independently of stock exhaustion
+    const seededProds = env.sandbox.readRows(ss, "Products");
+    const prod47 = seededProds.find((p) => p.code === "0047");
+    const prod05 = seededProds.find((p) => p.code === "0005");
+    assert.equal(env.callApi("/admin/products/" + prod47.id, "PUT", { stock: 50 }, adminToken).code, 200);
+    assert.equal(env.callApi("/admin/products/" + prod05.id, "PUT", { stock: 50 }, adminToken).code, 200);
+
+    // Create a voucher to verify rejected orders do NOT consume voucher/redemptions
+    assert.equal(
+      env.callApi(
+        "/announcements",
+        "POST",
+        {
+          title: "Promo Limit",
+          message: "Test",
+          category: "voucher",
+          audience: "all",
+          voucher_code: "LIM5K",
+          discount_type: "fixed",
+          discount_value: 5000,
+          min_order: 15000,
+          max_uses: 5,
+          per_user_limit: 1,
+          active: true,
+        },
+        adminToken,
+      ).code,
+      200,
+    );
+
+    const txBefore = env.sandbox.readRows(ss, "Transactions").length;
+    const redBefore = env.sandbox.readRows(ss, "VoucherRedemptions").length;
+
+    // Single item qty 21 -> 400 with WhatsApp guidance
+    const overItem = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 21 }],
+      voucher_code: "LIM5K",
+      customer: { name: "Pemborong A", phone: "081200001111" },
+    });
+    assert.equal(overItem.code, 400);
+    assert.match(overItem.error, /whatsapp/i);
+
+    // Duplicate lines summing 16 + 15 = 31 -> 400 with WhatsApp guidance
+    const overDupTotal = env.callApi("/transactions", "POST", {
+      items: [
+        { code: "0047", qty: 16, upgrade: false },
+        { code: "47", qty: 15, upgrade: true },
+      ],
+      voucher_code: "LIM5K",
+      customer: { name: "Pemborong B", phone: "081200002222" },
+    });
+    assert.equal(overDupTotal.code, 400);
+    assert.match(overDupTotal.error, /whatsapp/i);
+
+    // Different products summing 16 + 15 = 31 -> 400
+    const overMixedTotal = env.callApi("/transactions", "POST", {
+      items: [
+        { code: "0047", qty: 16 },
+        { code: "0005", qty: 15 },
+      ],
+      customer: { name: "Pemborong C", phone: "081200003333" },
+    });
+    assert.equal(overMixedTotal.code, 400);
+    assert.match(overMixedTotal.error, /whatsapp/i);
+
+    // Zero side effects: stock untouched, no transaction, no voucher redemption, lock released
+    const prodsAfterReject = env.sandbox.readRows(ss, "Products");
+    assert.equal(Number(prodsAfterReject.find((p) => p.code === "0047").stock), 50);
+    assert.equal(Number(prodsAfterReject.find((p) => p.code === "0005").stock), 50);
+    assert.equal(env.sandbox.readRows(ss, "Transactions").length, txBefore);
+    assert.equal(env.sandbox.readRows(ss, "VoucherRedemptions").length, redBefore);
+    assert.equal(env.getLockCount(), 0);
+
+    // Exact boundary: 20 per item and 30 total -> 200
+    const exactOk = env.callApi("/transactions", "POST", {
+      items: [
+        { code: "0047", qty: 20 },
+        { code: "0005", qty: 10 },
+      ],
+      voucher_code: "LIM5K",
+      customer: { name: "Pemesan Pas", phone: "081200004444" },
+    });
+    assert.equal(exactOk.code, 200);
+    const prodsAfterOk = env.sandbox.readRows(ss, "Products");
+    assert.equal(Number(prodsAfterOk.find((p) => p.code === "0047").stock), 30);
+    assert.equal(Number(prodsAfterOk.find((p) => p.code === "0005").stock), 40);
+    assert.equal(env.getLockCount(), 0);
+  });
+
+  it("GET /backup exports all 10 sheets with consistent voucher data and dynamic audit log count", () => {
+    const { env, adminToken } = setupReadyEnv();
+
+    const ann = env.callApi(
+      "/announcements",
+      "POST",
+      {
+        title: "Promo Backup",
+        message: "Cek sinkronisasi backup",
+        category: "voucher",
+        audience: "all",
+        voucher_code: "BKP5K",
+        discount_type: "fixed",
+        discount_value: 5000,
+        min_order: 15000,
+        max_uses: 3,
+        per_user_limit: 1,
+        active: true,
+      },
+      adminToken,
+    );
+    assert.equal(ann.code, 200);
+
+    // Redeem once so used_count=1 is reflected in both Vouchers & Announcements dump
+    const tx = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      voucher_code: "BKP5K",
+      customer: { name: "Pembeli Backup", phone: "081255551111" },
+    });
+    assert.equal(tx.code, 200);
+
+    const backup = env.callApi("/backup", "GET", {}, adminToken);
+    assert.equal(backup.code, 200);
+
+    const expectedSheets = [
+      "AdminAuth",
+      "Products",
+      "Transactions",
+      "Schedules",
+      "Users",
+      "Announcements",
+      "Vouchers",
+      "VoucherRedemptions",
+      "Settings",
+      "AuditLog",
+    ];
+    assert.equal(Object.keys(backup.dump).length, 10);
+    for (const name of expectedSheets) {
+      assert.ok(Array.isArray(backup.dump[name]), `Backup must contain sheet ${name}`);
+    }
+
+    const dumpedAnn = backup.dump.Announcements.find((a) => a.voucher_code === "BKP5K");
+    const dumpedVoucher = backup.dump.Vouchers.find((v) => v.code === "BKP5K");
+    assert.ok(dumpedAnn);
+    assert.ok(dumpedVoucher);
+    assert.equal(dumpedAnn.used_count, 1);
+    assert.equal(dumpedVoucher.used_count, 1);
+    assert.equal(dumpedAnn.voucher_status, dumpedVoucher.status);
+    assert.equal(dumpedAnn.max_uses, dumpedVoucher.max_uses);
+
+    // AuditLog latest entry must dynamically say "Export backup 10 sheet"
+    const audit = env.callApi("/audit", "GET", {}, adminToken);
+    assert.equal(audit.code, 200);
+    const latestBackupAudit = audit.items.find((row) => row.action === "BACKUP");
+    assert.ok(latestBackupAudit, "Backup audit log entry must exist");
+    assert.equal(latestBackupAudit.details, "Export backup 10 sheet");
+  });
 });

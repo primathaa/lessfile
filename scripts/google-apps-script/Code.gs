@@ -122,7 +122,8 @@ const LOCK_TIMEOUT_MS = 15000;
 const MAX_AUDIT_ROWS = 500;
 const MAX_IMPORT_ROWS = 500;
 const MAX_ORDER_ITEMS = 50;
-const MAX_ITEM_QTY = 100;
+const MAX_ITEM_QTY = 20;
+const MAX_ORDER_TOTAL_QTY = 30;
 const MAX_SAVED_ADDRESSES = 10;
 const MAX_TARGET_EMAILS = 500;
 
@@ -425,17 +426,24 @@ function normalizeMenuCode(raw) {
 function normalizePhone(raw) {
   let digits = String(raw === null || raw === undefined ? "" : raw).replace(/\D+/g, "");
   if (!digits) return null;
-  if (digits.indexOf("0062") === 0) {
-    digits = digits.slice(2);
-  }
-  if (digits.indexOf("62") === 0) {
+  digits = digits.replace(/^0+/, "");
+  while (digits.indexOf("62") === 0) {
     digits = digits.slice(2).replace(/^0+/, "");
-    digits = "0" + digits;
-  } else if (digits.indexOf("8") === 0) {
-    digits = "0" + digits;
   }
-  if (digits.length < 9 || digits.length > 15) return null;
+  if (!digits || digits.indexOf("8") !== 0) return null;
+  digits = "0" + digits;
+  if (!/^08\d{7,13}$/.test(digits)) return null;
   return digits;
+}
+
+function hasDuplicatePhone(users, canonicalPhone, excludeIndex) {
+  if (!canonicalPhone) return false;
+  for (let i = 0; i < users.length; i++) {
+    if (excludeIndex !== undefined && excludeIndex !== null && i === excludeIndex) continue;
+    const existingNorm = normalizePhone(users[i].phone);
+    if (existingNorm && existingNorm === canonicalPhone) return true;
+  }
+  return false;
 }
 
 function validateEmail(raw) {
@@ -1350,17 +1358,54 @@ function checkVoucherValidateRateLimit(contactKey) {
 
 /* ========================== Domain Helpers ========================== */
 
-function extractCustomerTokens(phone, email) {
+function extractCustomerTokens(phones, email) {
   const tokens = [];
-  const normPhone = normalizePhone(phone);
-  if (normPhone) tokens.push("phone:" + normPhone);
+  const seen = {};
+  const phoneList = Array.isArray(phones) ? phones : [phones];
+  for (let i = 0; i < phoneList.length; i++) {
+    const normPhone = normalizePhone(phoneList[i]);
+    if (normPhone) {
+      const pTok = "phone:" + normPhone;
+      if (!seen[pTok]) {
+        seen[pTok] = true;
+        tokens.push(pTok);
+      }
+    }
+  }
   const normEmail = validateEmail(email);
-  if (normEmail) tokens.push("email:" + normEmail);
+  if (normEmail) {
+    const eTok = "email:" + normEmail;
+    if (!seen[eTok]) {
+      seen[eTok] = true;
+      tokens.push(eTok);
+    }
+  }
   return tokens;
 }
 
-function buildCustomerKey(phone, email) {
-  return extractCustomerTokens(phone, email).join("|");
+function collectVoucherPhones(memberSess, requestPhone) {
+  const out = [];
+  if (
+    memberSess &&
+    memberSess.user &&
+    memberSess.user.phone !== undefined &&
+    memberSess.user.phone !== null &&
+    String(memberSess.user.phone).trim() !== ""
+  ) {
+    out.push(memberSess.user.phone);
+  }
+  if (requestPhone !== undefined && requestPhone !== null && String(requestPhone).trim() !== "") {
+    out.push(requestPhone);
+  }
+  return out;
+}
+
+function buildCustomerKey(phones, email) {
+  return extractCustomerTokens(phones, email).join("|");
+}
+
+function isCrossAnnouncementPerUserCode(voucherCode) {
+  return String(voucherCode || "").trim().toUpperCase() === "WELCOME5K";
 }
 
 function parseRedemptionTokens(rawKey) {
@@ -1391,18 +1436,19 @@ function parseRedemptionTokens(rawKey) {
   return out;
 }
 
-function countCustomerRedemptions(redemptions, voucherCode, phone, email, announcementId) {
+function countCustomerRedemptions(redemptions, voucherCode, phones, email, announcementId) {
   const code = String(voucherCode || "").trim().toUpperCase();
   if (!code) return 0;
   const annId = String(announcementId || "").trim();
-  const custTokens = extractCustomerTokens(phone, email);
+  const ignoreAnnScope = isCrossAnnouncementPerUserCode(code);
+  const custTokens = extractCustomerTokens(phones, email);
   if (custTokens.length === 0) return 0;
   let count = 0;
   for (let i = 0; i < redemptions.length; i++) {
     const r = redemptions[i];
     if (String(r.voucher_code || "").trim().toUpperCase() !== code) continue;
     const rAnnId = String(r.announcement_id || "").trim();
-    if (annId && rAnnId && rAnnId !== annId) continue;
+    if (!ignoreAnnScope && annId && rAnnId && rAnnId !== annId) continue;
     const rowTokens = parseRedemptionTokens(r.customer_key);
     for (let j = 0; j < custTokens.length; j++) {
       if (rowTokens.indexOf(custTokens[j]) >= 0) {
@@ -1605,7 +1651,8 @@ function buildVoucherRowFromAnnouncement(ann, existingVoucher) {
   const maxUses = Math.max(0, Number(ann.max_uses) || 0);
   const usedCount = Math.max(
     0,
-    Number(existingVoucher ? existingVoucher.used_count : ann.used_count) || 0
+    Number(existingVoucher ? existingVoucher.used_count : 0) || 0,
+    Number(ann.used_count) || 0
   );
   const rawPerUser = ann.per_user_limit;
   const perUserLimit =
@@ -1616,13 +1663,15 @@ function buildVoucherRowFromAnnouncement(ann, existingVoucher) {
       : Math.max(0, Number(rawPerUser) || 0);
   const expiresAt = cellToExpiresAt(ann.expires_at);
   const active = toBool(ann.active, true);
-  const status = !active
-    ? "Nonaktif"
-    : maxUses > 0 && usedCount >= maxUses
-      ? "Habis"
-      : isVoucherExpiredWib(expiresAt, Date.now())
-        ? "Kadaluarsa"
-        : "Aktif";
+  const status = resolveVoucherEffectiveStatus(
+    {
+      active: active,
+      expires_at: expiresAt,
+      max_uses: maxUses,
+      used_count: usedCount,
+    },
+    Date.now()
+  );
   return {
     code: code,
     title: String(ann.title || ""),
@@ -1782,7 +1831,10 @@ function evaluateVoucherServer(ss, opts) {
   const code = String((opts && opts.code) || "").trim().toUpperCase();
   const subtotal = Math.max(0, Number(opts && opts.subtotal) || 0);
   const memberSess = (opts && opts.memberSess) || null;
-  const custPhone = (opts && opts.custPhone) || "";
+  const custPhones =
+    opts && Array.isArray(opts.custPhones)
+      ? opts.custPhones
+      : collectVoucherPhones(memberSess, (opts && opts.custPhone) || "");
   const custEmail = (opts && opts.custEmail) || (memberSess ? memberSess.email : "");
   const nowMs = Date.now();
 
@@ -1888,7 +1940,7 @@ function evaluateVoucherServer(ss, opts) {
         ? 1
         : Math.max(0, Number(rawPerUser) || 0);
     if (perUserLimit > 0) {
-      const userCount = countCustomerRedemptions(redemptions, code, custPhone, custEmail, entryAnnId);
+      const userCount = countCustomerRedemptions(redemptions, code, custPhones, custEmail, entryAnnId);
       if (userCount >= perUserLimit) {
         recordFail(5, 409, "alreadyUsed", "Voucher sudah pernah Anda gunakan", 0);
         continue;
@@ -2340,7 +2392,8 @@ function doPost(e) {
       const username = validateUsername(body.username);
       const email = validateEmail(body.email);
       const password = String(body.password || "");
-      const phone = body.phone ? normalizePhone(body.phone) : "";
+      const rawPhone = String(body.phone === null || body.phone === undefined ? "" : body.phone).trim();
+      const phone = rawPhone ? normalizePhone(rawPhone) : "";
       const address = String(body.address || "").trim().slice(0, 300);
       const branch = String(body.branch || "").trim().slice(0, 80);
 
@@ -2349,7 +2402,7 @@ function doPost(e) {
       }
       if (!username) return fail(400, "Username wajib 2-32 karakter dan diawali huruf/angka");
       if (!email) return fail(400, "Format email tidak valid");
-      if (body.phone && !phone) return fail(400, "Format nomor HP tidak valid (9-15 digit)");
+      if (rawPhone && !phone) return fail(400, "Format nomor HP tidak valid (9-15 digit)");
       if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
         return fail(400, "Password harus " + MIN_PASSWORD_LENGTH + "-" + MAX_PASSWORD_LENGTH + " karakter");
       }
@@ -2366,6 +2419,9 @@ function doPost(e) {
       if (preUsers.some(function (u) { return String(u.username || "").toLowerCase() === username; })) {
         return fail(409, "Username sudah digunakan");
       }
+      if (phone && hasDuplicatePhone(preUsers, phone, -1)) {
+        return fail(409, "Nomor HP sudah terdaftar");
+      }
 
       const pwdHash = hashPassword(password);
 
@@ -2376,6 +2432,9 @@ function doPost(e) {
         }
         if (users.some(function (u) { return String(u.username || "").toLowerCase() === username; })) {
           return fail(409, "Username sudah digunakan");
+        }
+        if (phone && hasDuplicatePhone(users, phone, -1)) {
+          return fail(409, "Nomor HP sudah terdaftar");
         }
 
         const nowIso = new Date().toISOString();
@@ -2572,10 +2631,13 @@ function doPost(e) {
           users[idx].username = cleanU;
         }
         if (body.phone !== undefined) {
-          const rawP = String(body.phone || "").trim();
+          const rawP = String(body.phone === null ? "" : body.phone).trim();
           if (rawP) {
             const p = normalizePhone(rawP);
             if (!p) return fail(400, "Format nomor HP tidak valid (9-15 digit)");
+            if (hasDuplicatePhone(users, p, idx)) {
+              return fail(409, "Nomor HP sudah terdaftar");
+            }
             users[idx].phone = p;
           } else {
             users[idx].phone = "";
@@ -2623,6 +2685,7 @@ function doPost(e) {
       const memberSess = token ? verifySession(ss, token, "member") : null;
       const memberEmail = memberSess ? memberSess.email : null;
       const custPhone = body.phone ? normalizePhone(body.phone) : "";
+      const voucherPhones = collectVoucherPhones(memberSess, custPhone);
       const nowMs = Date.now();
       const rows = readRows(ss, "Announcements");
       const vouchers = readRows(ss, "Vouchers");
@@ -2632,7 +2695,7 @@ function doPost(e) {
       for (let i = 0; i < rows.length; i++) {
         const a = rows[i];
         const vRow = lookupVoucherInIndex(voucherIndex, a);
-        if (!isAnnouncementEligibleFor(a, memberEmail, nowMs, vRow, redemptions, custPhone)) {
+        if (!isAnnouncementEligibleFor(a, memberEmail, nowMs, vRow, redemptions, voucherPhones)) {
           continue;
         }
         items.push(sanitizeAnnouncementPublic(a, vRow));
@@ -2644,6 +2707,7 @@ function doPost(e) {
       const memberSess = token ? verifySession(ss, token, "member") : null;
       const memberEmail = memberSess ? memberSess.email : null;
       const custPhone = body.phone ? normalizePhone(body.phone) : "";
+      const voucherPhones = collectVoucherPhones(memberSess, custPhone);
       const nowMs = Date.now();
       const vouchers = readRows(ss, "Vouchers");
       const redemptions = readRows(ss, "VoucherRedemptions");
@@ -2666,7 +2730,7 @@ function doPost(e) {
             const usedByCust = countCustomerRedemptions(
               redemptions,
               v.code,
-              custPhone,
+              voucherPhones,
               memberEmail,
               v.announcement_id || ""
             );
@@ -2689,10 +2753,12 @@ function doPost(e) {
           ? validateEmail(body.email) || ""
           : "";
 
-      const rlSubject = (memberSess && memberSess.email) || custPhone || custEmail || code || "anon";
+      const rlSubject = (memberSess && memberSess.email) || custPhone || custEmail || "anon";
       if (!checkVoucherValidateRateLimit(rlSubject)) {
         return fail(429, "Terlalu banyak percobaan validasi voucher. Coba lagi nanti.");
       }
+
+      const voucherPhones = collectVoucherPhones(memberSess, custPhone);
 
       return withLock(function () {
         if (!memberSess && custEmail) {
@@ -2709,7 +2775,7 @@ function doPost(e) {
           code: code,
           subtotal: subtotal,
           memberSess: memberSess,
-          custPhone: custPhone,
+          custPhones: voucherPhones,
           custEmail: custEmail,
         });
         if (!res.ok) {
@@ -2745,14 +2811,20 @@ function doPost(e) {
       }
 
       const parsedItems = [];
+      let totalOrderQty = 0;
+      let exceededItemQty = false;
       for (let i = 0; i < rawItems.length; i++) {
         const it = rawItems[i] || {};
         const code = normalizeMenuCode(it.code !== undefined ? it.code : it.menuCode);
         if (!code) return fail(400, "Kode menu tidak valid");
         const qty = toStrictInt(it.qty);
-        if (qty === null || qty < 1 || qty > MAX_ITEM_QTY) {
-          return fail(400, "Jumlah item harus bilangan bulat 1-" + MAX_ITEM_QTY);
+        if (qty === null || qty < 1) {
+          return fail(400, "Jumlah item harus bilangan bulat minimal 1");
         }
+        if (qty > MAX_ITEM_QTY) {
+          exceededItemQty = true;
+        }
+        totalOrderQty += qty;
         const upgradeFlag = it.upgrade !== undefined ? it.upgrade : it.upgradeCombo;
         parsedItems.push({
           code: code,
@@ -2802,6 +2874,25 @@ function doPost(e) {
       if (!checkOrderRateLimit(custPhone)) {
         return fail(429, "Terlalu banyak permintaan pesanan. Coba lagi dalam 1 menit.");
       }
+
+      if (exceededItemQty) {
+        return fail(
+          400,
+          "Maksimal " +
+            MAX_ITEM_QTY +
+            " porsi per item untuk pesanan online. Untuk pesanan lebih banyak, silakan hubungi WhatsApp admin."
+        );
+      }
+      if (totalOrderQty > MAX_ORDER_TOTAL_QTY) {
+        return fail(
+          400,
+          "Maksimal total " +
+            MAX_ORDER_TOTAL_QTY +
+            " porsi per pesanan online. Untuk pesanan lebih banyak, silakan hubungi WhatsApp admin."
+        );
+      }
+
+      const voucherPhones = collectVoucherPhones(memberSess, custPhone);
 
       return withLock(function () {
         if (!memberSess && custEmail) {
@@ -2895,7 +2986,7 @@ function doPost(e) {
             code: voucherCodeInput,
             subtotal: subtotal,
             memberSess: memberSess,
-            custPhone: custPhone,
+            custPhones: voucherPhones,
             custEmail: custEmail,
           });
           if (!voucherEval.ok) {
@@ -2983,7 +3074,7 @@ function doPost(e) {
             }
           }
 
-          const customerKey = buildCustomerKey(custPhone, custEmail);
+          const customerKey = buildCustomerKey(voucherPhones, custEmail);
           const redemptionAnnId =
             (voucherEval.announcement && voucherEval.announcement.id) ||
             (vRow && vRow.announcement_id) ||
@@ -3474,8 +3565,9 @@ function doPost(e) {
       if (!email) return fail(400, "Format email tidak valid");
       const username = body.username ? validateUsername(body.username) : "";
       if (body.username && !username) return fail(400, "Format username tidak valid");
-      const phone = body.phone ? normalizePhone(body.phone) : "";
-      if (body.phone && !phone) return fail(400, "Format nomor HP tidak valid");
+      const rawPhone = String(body.phone === null || body.phone === undefined ? "" : body.phone).trim();
+      const phone = rawPhone ? normalizePhone(rawPhone) : "";
+      if (rawPhone && !phone) return fail(400, "Format nomor HP tidak valid");
       const branch = String(body.branch || "").trim().slice(0, 80);
 
       return withLock(function () {
@@ -3485,6 +3577,9 @@ function doPost(e) {
         }
         if (username && rows.some(function (u) { return String(u.username || "").toLowerCase() === username; })) {
           return fail(409, "Username sudah digunakan");
+        }
+        if (phone && hasDuplicatePhone(rows, phone, -1)) {
+          return fail(409, "Nomor HP sudah terdaftar");
         }
         const user = {
           id: uniqueId("USR"),
@@ -3534,10 +3629,13 @@ function doPost(e) {
           }
         }
         if (body.phone !== undefined) {
-          const rawP = String(body.phone || "").trim();
+          const rawP = String(body.phone === null ? "" : body.phone).trim();
           if (rawP) {
             const p = normalizePhone(rawP);
             if (!p) return fail(400, "Format nomor HP tidak valid");
+            if (hasDuplicatePhone(rows, p, idx)) {
+              return fail(409, "Nomor HP sudah terdaftar");
+            }
             rows[idx].phone = p;
           } else {
             rows[idx].phone = "";
@@ -3615,14 +3713,30 @@ function doPost(e) {
           const idx = rows.findIndex(function (r) { return String(r.id) === id; });
           if (idx < 0) return fail(404, "Pengumuman tidak ditemukan");
           const prevCode = String(rows[idx].voucher_code || "").trim().toUpperCase();
-          const v = validateAnnouncementFields(body, rows[idx]);
+          const currentVouchers = readRows(ss, "Vouchers");
+          const currentVoucher = prevCode ? findVoucherRowForAnnouncement(currentVouchers, rows[idx]) : null;
+          const authoritativeUsed = Math.max(
+            0,
+            Number(rows[idx].used_count) || 0,
+            Number(currentVoucher && currentVoucher.used_count) || 0
+          );
+          const existingForValidation = Object.assign({}, rows[idx], { used_count: authoritativeUsed });
+          const v = validateAnnouncementFields(body, existingForValidation);
           if (v.error) return fail(400, v.error);
           if (checkVoucherConflict(rows, v.value, id)) {
             return fail(409, "Kode voucher sudah digunakan pada pengumuman aktif lain");
           }
-          rows[idx] = Object.assign({}, rows[idx], v.value, { id: id });
+          const nextRow = Object.assign({}, rows[idx], v.value, { id: id });
+          const syncedVoucher = syncVoucherRowFromAnnouncement(ss, nextRow, prevCode);
+          if (syncedVoucher) {
+            nextRow.used_count = syncedVoucher.used_count;
+            nextRow.voucher_status = syncedVoucher.status;
+          } else {
+            nextRow.used_count = 0;
+            nextRow.voucher_status = nextRow.active ? "Aktif" : "Nonaktif";
+          }
+          rows[idx] = nextRow;
           writeAllRows(ss, "Announcements", rows);
-          const syncedVoucher = syncVoucherRowFromAnnouncement(ss, rows[idx], prevCode);
           appendAudit(ss, adminSess.email, "UPDATE", "Announcements:" + id, "SUCCESS", rows[idx].title);
           return ok({ item: formatAnnouncementAdminOut(rows[idx], syncedVoucher) });
         });
@@ -3693,7 +3807,10 @@ function doPost(e) {
     if (endpoint === "/backup" && method === "GET") {
       if (!isOwner) return fail(403, "Akses ditolak");
       const dump = {};
-      Object.keys(SHEET_SCHEMAS).forEach(function (s) {
+      const sheetNames = Object.keys(SHEET_SCHEMAS);
+      const cachedVouchers = readRows(ss, "Vouchers");
+      const backupVoucherIndex = buildVoucherIndex(cachedVouchers);
+      sheetNames.forEach(function (s) {
         if (s === "AdminAuth") {
           dump[s] = readRows(ss, s).map(sanitizeAdmin);
         } else if (s === "Users") {
@@ -3703,12 +3820,11 @@ function doPost(e) {
         } else if (s === "Schedules") {
           dump[s] = readRows(ss, s).map(formatScheduleOut);
         } else if (s === "Announcements") {
-          const vRows = readRows(ss, "Vouchers");
           dump[s] = readRows(ss, s).map(function (a) {
-            return formatAnnouncementAdminOut(a, findVoucherRowForAnnouncement(vRows, a));
+            return formatAnnouncementAdminOut(a, lookupVoucherInIndex(backupVoucherIndex, a));
           });
         } else if (s === "Vouchers") {
-          dump[s] = readRows(ss, s).map(formatVoucherOut);
+          dump[s] = cachedVouchers.map(formatVoucherOut);
         } else if (s === "Transactions") {
           dump[s] = readRows(ss, s).map(formatTransactionOut);
         } else if (s === "AuditLog") {
@@ -3718,7 +3834,14 @@ function doPost(e) {
         }
       });
       withLock(function () {
-        appendAudit(ss, adminSess.email, "BACKUP", "AllSheets", "SUCCESS", "Export backup 8 sheet");
+        appendAudit(
+          ss,
+          adminSess.email,
+          "BACKUP",
+          "AllSheets",
+          "SUCCESS",
+          "Export backup " + sheetNames.length + " sheet"
+        );
         return null;
       });
       return ok({ dump: dump, generated_at: new Date().toISOString() });
