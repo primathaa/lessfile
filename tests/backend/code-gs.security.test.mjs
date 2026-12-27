@@ -609,7 +609,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     assert.equal(env.callApi("/audit", "GET", {}, staffLogin.token).code, 403);
   });
 
-  it("Session TTL expiry via advanceClockMs() invalidates both admin and member tokens", () => {
+  it("Session TTL expiry via advanceClockMs() invalidates admin (>7d) and member (>30d) tokens while surviving 24h cache expiry", () => {
     const { env, adminToken } = setupReadyEnv();
     const reg = env.callApi("/auth/user/register", "POST", {
       name: "TTL Member",
@@ -619,14 +619,108 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     });
     assert.equal(reg.code, 200);
 
-    // Advance 2h + 10s -> admin session (2h TTL) expires, member (6h TTL) still active
-    env.advanceClockMs((7200 + 10) * 1000);
+    // Advance 24h (well past 6h CacheService TTL) -> both member & admin survive via Sessions sheet fallback & re-hydrate cache
+    env.advanceClockMs(24 * 3600 * 1000);
+    assert.equal(env.callApi("/auth/session", "GET", {}, adminToken).code, 200);
+    assert.equal(env.callApi("/auth/user/profile", "GET", {}, reg.token).code, 200);
+    assert.equal(env.callApi("/transactions/my", "GET", {}, reg.token).code, 200);
+
+    // Advance past 7d (total 7d + 10s) -> admin session expires (401), member (30d TTL) stays active (200)
+    env.advanceClockMs((6 * 86400 + 10) * 1000);
     assert.equal(env.callApi("/auth/session", "GET", {}, adminToken).code, 401);
     assert.equal(env.callApi("/auth/user/profile", "GET", {}, reg.token).code, 200);
 
-    // Advance another 4h + 10s -> member session (6h TTL) expires
-    env.advanceClockMs((14400 + 10) * 1000);
+    // Advance past 30d (total 30d + 20s) -> member session expires (401)
+    env.advanceClockMs((23 * 86400 + 10) * 1000);
     assert.equal(env.callApi("/auth/user/profile", "GET", {}, reg.token).code, 401);
+  });
+
+  it("Hybrid persistent Sessions: logout revokes cache+sheet, password change/reset invalidates old admin session after cache clear, blocked member gets 403, and /backup excludes Sessions", () => {
+    const { env, adminToken } = setupReadyEnv();
+    const ss = env.sandbox.SpreadsheetApp.getActiveSpreadsheet();
+
+    // Register two members so we can test logout & Blocked separately
+    const regLogout = env.callApi("/auth/user/register", "POST", {
+      name: "Member Logout",
+      username: "memlogout",
+      email: "memlogout@example.test",
+      password: "LogoutPass1!",
+    });
+    assert.equal(regLogout.code, 200);
+
+    const regBlock = env.callApi("/auth/user/register", "POST", {
+      name: "Member Block",
+      username: "memblock",
+      email: "memblock@example.test",
+      password: "BlockPass1!",
+    });
+    assert.equal(regBlock.code, 200);
+
+    // Backup must NEVER leak Sessions sheet or active jtis
+    const bkp = env.callApi("/backup", "GET", {}, adminToken);
+    assert.equal(bkp.code, 200);
+    assert.equal(Object.prototype.hasOwnProperty.call(bkp.dump, "Sessions"), false);
+
+    // c) POST /auth/logout immediately revokes member session in BOTH cache and Sessions sheet
+    assert.equal(env.callApi("/auth/logout", "POST", {}, regLogout.token).code, 200);
+    assert.equal(env.callApi("/auth/user/profile", "GET", {}, regLogout.token).code, 401);
+    env.clearCache();
+    assert.equal(env.callApi("/auth/user/profile", "GET", {}, regLogout.token).code, 401);
+    const remainingLogoutRows = env.sandbox
+      .readRows(ss, "Sessions")
+      .filter((r) => r.email === "memlogout@example.test");
+    assert.equal(remainingLogoutRows.length, 0);
+
+    // e) Blocking a member rejects with 403 even while session row is active in Sessions sheet (both cached & post-cache-eviction)
+    assert.equal(
+      env.callApi("/users/" + regBlock.user.id, "PUT", { status: "Blocked" }, adminToken).code,
+      200,
+    );
+    assert.equal(env.callApi("/auth/user/profile", "GET", {}, regBlock.token).code, 403);
+    env.clearCache();
+    assert.equal(env.callApi("/auth/user/profile", "GET", {}, regBlock.token).code, 403);
+
+    // d) Admin password change revokes old session even after cache clear; resetAdminPassword also invalidates old session after cache clear
+    const secondAdminLogin = env.callApi("/auth/login", "POST", {
+      email: "owner@example.test",
+      password: "OwnerPass123!",
+    });
+    assert.equal(secondAdminLogin.code, 200);
+
+    const pwdChange = env.callApi(
+      "/auth/password",
+      "PUT",
+      { oldPassword: "OwnerPass123!", newPassword: "NewOwnerPass456!" },
+      adminToken,
+    );
+    assert.equal(pwdChange.code, 200);
+    assert.equal(env.callApi("/auth/session", "GET", {}, adminToken).code, 401);
+    assert.equal(env.callApi("/auth/session", "GET", {}, secondAdminLogin.token).code, 401);
+    env.clearCache();
+    assert.equal(env.callApi("/auth/session", "GET", {}, adminToken).code, 401);
+    assert.equal(env.callApi("/auth/session", "GET", {}, secondAdminLogin.token).code, 401);
+
+    // Login again with new password, then test resetAdminPassword() & admin logout
+    const reLogin = env.callApi("/auth/login", "POST", {
+      email: "owner@example.test",
+      password: "NewOwnerPass456!",
+    });
+    assert.equal(reLogin.code, 200);
+    env.sandbox.resetAdminPassword("owner@example.test", "ResetOwnerPass789!");
+    env.clearCache();
+    assert.equal(env.callApi("/auth/session", "GET", {}, reLogin.token).code, 401);
+
+    // Admin logout revokes cache + Sessions sheet cleanly without nested lock failure
+    const finalLogin = env.callApi("/auth/login", "POST", {
+      email: "owner@example.test",
+      password: "ResetOwnerPass789!",
+    });
+    assert.equal(finalLogin.code, 200);
+    assert.equal(env.callApi("/auth/logout", "POST", {}, finalLogin.token).code, 200);
+    assert.equal(env.callApi("/auth/session", "GET", {}, finalLogin.token).code, 401);
+    env.clearCache();
+    assert.equal(env.callApi("/auth/session", "GET", {}, finalLogin.token).code, 401);
+    assert.equal(env.getLockCount(), 0);
   });
 
   it("Checkout validation: duplicate product lines stock sum, qty<=0/decimal, Nonaktif product, guest member-email spoofing (403), rate limit (429), public formula escape & lock release on throw", () => {

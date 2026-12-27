@@ -496,15 +496,22 @@ async function main() {
       'Mobile 2x2 visual category grid must remain hidden at 768px Tablet',
     );
 
-    // Mobile (< 768px) Native UI checks: 4-tab bottom nav, 2x2 visual category grid, horizontal list cards, detail sheet
+    // Mobile (< 768px) Native UI checks: 4-tab sliding capsule nav, 2x2 visual category grid, horizontal list cards, detail sheet
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
     const mobileNav = page.locator('nav[aria-label="Mobile Navigation"]');
+    const slidingPill = mobileNav.locator('[data-testid="mobile-nav-sliding-pill"]');
     assert.equal(await mobileNav.locator('a').count(), 4, 'Mobile bottom nav must have exactly 4 tabs');
     assert.equal(
       await mobileNav.locator('a', { hasText: 'Beranda' }).getAttribute('data-active'),
       'true',
       'Mobile Beranda tab must be active at top',
+    );
+    await page.waitForTimeout(100);
+    assert.equal(
+      await slidingPill.getAttribute('data-active-index'),
+      '0',
+      'Sliding pill must sit at index 0 for Beranda',
     );
     assert.equal(
       await page.locator('section[aria-label="Kategori Populer"]').isVisible(),
@@ -512,12 +519,32 @@ async function main() {
       'Mobile 2x2 visual category grid must be visible at 390px',
     );
     await mobileNav.locator('a', { hasText: 'Menu' }).click();
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(380);
     assert.equal(
       await mobileNav.locator('a', { hasText: 'Menu' }).getAttribute('data-active'),
       'true',
       'Mobile Menu tab must become active when tapping Menu',
     );
+    assert.equal(
+      await slidingPill.getAttribute('data-active-index'),
+      '1',
+      'Sliding pill must physically slide to index 1 for Menu',
+    );
+    const pillTransformAtMenu = await slidingPill.evaluate(
+      (el) => window.getComputedStyle(el).transform,
+    );
+    assert.ok(
+      pillTransformAtMenu && pillTransformAtMenu !== 'none',
+      `Sliding pill must apply GPU transform translate3d when at index 1, got ${pillTransformAtMenu}`,
+    );
+
+    // Capture Mobile Dark Mode screenshot (with sliding pill active on Menu) & restore Light mode
+    await page.locator('header.md\\:hidden button[aria-label*="tema"]').click();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: join(evidenceDir, 'screenshots/mobile-home-dark-390.png') });
+    await page.locator('header.md\\:hidden button[aria-label*="tema"]').click();
+    await page.waitForTimeout(250);
+
     // Tap first horizontal mobile menu card -> opens full-bleed detail sheet with Upgrade Paket toggle
     const firstMobileMenuBtn = page
       .locator('#catalog-section [role="listitem"] button[aria-label^="Lihat detail"]')

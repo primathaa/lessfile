@@ -94,6 +94,20 @@ function CategoryPillBar({
     el.scrollBy({ left: delta, behavior: 'smooth' });
   };
 
+  // Auto-scroll the active category pill comfortably into view on horizontal bar (mobile-friendly, zero vertical shift)
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const activeBtn = container.querySelector<HTMLElement>('button[aria-pressed="true"]');
+    if (!activeBtn) return;
+    const targetLeft =
+      activeBtn.offsetLeft - container.clientWidth / 2 + activeBtn.offsetWidth / 2;
+    const clamped = Math.max(0, Math.min(targetLeft, container.scrollWidth - container.clientWidth));
+    if (typeof container.scrollTo === 'function') {
+      container.scrollTo({ left: clamped, behavior: 'smooth' });
+    }
+  }, [activeCategory]);
+
   return (
     <LayoutGroup id="storefront-category-pills">
       <div className="ax-pill-rail relative min-w-0">
@@ -106,6 +120,7 @@ function CategoryPillBar({
             active={activeCategory === 'all'}
             count={totalItemsCount}
             indicatorLayoutId="storefront-active-category-pill"
+            className="ax-mobile-tap-card"
             onClick={() => onSelectCategory('all')}
           >
             {t('menu.allCategories')}
@@ -116,6 +131,7 @@ function CategoryPillBar({
               active={activeCategory === cat.key}
               count={cat.items.length}
               indicatorLayoutId="storefront-active-category-pill"
+              className="ax-mobile-tap-card"
               onClick={() => onSelectCategory(cat.key)}
             >
               {tc(cat.title)}
@@ -911,7 +927,7 @@ export function HomePage() {
       <div className="flex flex-col gap-5 md:gap-6">
         {/* Hero Banner: Mobile rounded-3xl promo card (<768px) + Desktop/Tablet full banner (>=768px untouched) */}
         <section
-          className="relative overflow-hidden rounded-3xl md:rounded-[var(--radius-container)] min-h-[212px] sm:min-h-[236px] md:min-h-[296px] lg:min-h-[312px] flex items-end md:items-center"
+          className="ax-mobile-tap-card relative overflow-hidden rounded-3xl md:rounded-[var(--radius-container)] min-h-[212px] sm:min-h-[236px] md:min-h-[296px] lg:min-h-[312px] flex items-end md:items-center"
           style={{
             backgroundColor: 'var(--color-hero-surface)',
             color: 'var(--color-on-hero)',
@@ -1156,7 +1172,7 @@ export function HomePage() {
           ) : (
             <motion.div
               key={activeCategory}
-              initial={{ opacity: 0, y: 6 }}
+              initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={AX_FILTER_ENTER}
               className="flex flex-col gap-6 md:gap-7"

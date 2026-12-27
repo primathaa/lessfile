@@ -85,11 +85,12 @@ const SHEET_SCHEMAS = {
     "updated_at",
   ],
   VoucherRedemptions: ["id", "voucher_code", "announcement_id", "order_id", "customer_key", "redeemed_at"],
+  Sessions: ["jti", "typ", "email", "role", "pwd_ver", "iat", "exp", "revoked_at"],
   Settings: ["key", "value"],
   AuditLog: ["id", "timestamp", "admin", "action", "target", "status", "details"],
 };
 
-const SCHEMA_VERSION = "4";
+const SCHEMA_VERSION = "5";
 const UPGRADE_PRICE_IDR = 4000;
 const PASSWORD_HASH_ITERATIONS = 2000;
 const DUMMY_PASSWORD_HASH =
@@ -99,8 +100,10 @@ const DUMMY_PASSWORD_HASH =
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 128;
 const MAX_PAYLOAD_LENGTH = 512000; // 512 KB
-const ADMIN_SESSION_TTL_SEC = 7200; // 2 jam
-const MEMBER_SESSION_TTL_SEC = 21600; // 6 jam (batas CacheService)
+const ADMIN_SESSION_TTL_SEC = 604800; // 7 hari
+const MEMBER_SESSION_TTL_SEC = 2592000; // 30 hari
+const SESSION_CACHE_TTL_SEC = 21600; // 6 jam (batas aman CacheService)
+const MAX_SESSION_ROWS = 500;
 const LOGIN_RL_WINDOW_SEC = 900; // 15 menit
 const LOGIN_RL_MAX_FAILS = 5;
 const LOGIN_GLOBAL_RL_WINDOW_SEC = 60; // 1 menit (anti credential stuffing lintas akun)
@@ -1162,7 +1165,7 @@ function bumpAdminPasswordVersion(email) {
   return nextVer;
 }
 
-function issueSession(typ, email, role) {
+function issueSession(ss, typ, email, role) {
   const secret = getTokenSecret();
   if (!secret) throw new Error("TOKEN_SECRET belum dikonfigurasi");
   const jti = randomBase64Url(16);
@@ -1172,17 +1175,48 @@ function issueSession(typ, email, role) {
   const nowSec = Math.floor(Date.now() / 1000);
   const exp = nowSec + ttl;
   const cleanEmail = String(email || "").toLowerCase();
+  const cleanRole = String(role || "").trim().toLowerCase();
+  const pwdVer = typ === "admin" ? getAdminPasswordVersion(cleanEmail) : "";
   const sessData = {
     typ: typ,
     email: cleanEmail,
-    role: String(role || "").trim().toLowerCase(),
+    role: cleanRole,
     iat: nowSec,
     exp: exp,
   };
   if (typ === "admin") {
-    sessData.pwd_ver = getAdminPasswordVersion(cleanEmail);
+    sessData.pwd_ver = pwdVer;
   }
-  CacheService.getScriptCache().put("sess_" + jti, JSON.stringify(sessData), ttl);
+
+  const cacheTtl = Math.min(ttl, SESSION_CACHE_TTL_SEC);
+  CacheService.getScriptCache().put("sess_" + jti, JSON.stringify(sessData), cacheTtl);
+
+  if (ss) {
+    const existing = readRows(ss, "Sessions");
+    const activeRows = [];
+    for (let i = 0; i < existing.length; i++) {
+      const r = existing[i];
+      const rExp = Number(r.exp) || 0;
+      const rRevoked = String(r.revoked_at || "").trim();
+      if (!r.jti || rRevoked || rExp <= nowSec) continue;
+      activeRows.push(r);
+    }
+    activeRows.unshift({
+      jti: jti,
+      typ: typ,
+      email: cleanEmail,
+      role: cleanRole,
+      pwd_ver: pwdVer,
+      iat: nowSec,
+      exp: exp,
+      revoked_at: "",
+    });
+    if (activeRows.length > MAX_SESSION_ROWS) {
+      activeRows.length = MAX_SESSION_ROWS;
+    }
+    writeAllRows(ss, "Sessions", activeRows);
+  }
+
   return { token: token, expires_at: new Date(exp * 1000).toISOString(), jti: jti };
 }
 
@@ -1200,16 +1234,51 @@ function verifySessionDetailed(ss, token, expectedTyp) {
   const expectedSig = hmacSha256Base64Url(jti, secret);
   if (!constantTimeEqual(sig, expectedSig)) return { session: null, blocked: false };
 
-  const cachedRaw = CacheService.getScriptCache().get("sess_" + jti);
-  if (!cachedRaw) return { session: null, blocked: false };
-  let sess;
-  try {
-    sess = JSON.parse(cachedRaw);
-  } catch (e) {
-    return { session: null, blocked: false };
-  }
   const nowSec = Math.floor(Date.now() / 1000);
-  if (!sess || !sess.exp || sess.exp <= nowSec) return { session: null, blocked: false };
+  const cachedRaw = CacheService.getScriptCache().get("sess_" + jti);
+  let sess = null;
+
+  if (cachedRaw) {
+    try {
+      sess = JSON.parse(cachedRaw);
+    } catch (e) {
+      sess = null;
+    }
+  }
+
+  // Fallback ke tab Sessions di Google Sheets saat CacheService miss (> 6 jam / eviction)
+  if (!sess && ss) {
+    const rows = readRows(ss, "Sessions");
+    const hit = rows.find(function (r) {
+      return String(r.jti || "").trim() === jti;
+    });
+    if (!hit) return { session: null, blocked: false };
+    if (String(hit.revoked_at || "").trim() !== "") return { session: null, blocked: false };
+    const hitExp = Number(hit.exp) || 0;
+    if (hitExp <= nowSec) return { session: null, blocked: false };
+
+    sess = {
+      typ: String(hit.typ || "").trim().toLowerCase(),
+      email: String(hit.email || "").trim().toLowerCase(),
+      role: String(hit.role || "").trim().toLowerCase(),
+      iat: Number(hit.iat) || 0,
+      exp: hitExp,
+    };
+    if (sess.typ === "admin") {
+      sess.pwd_ver = String(hit.pwd_ver || "0");
+    }
+
+    const remainingSec = Math.floor(hitExp - nowSec);
+    if (remainingSec > 0) {
+      CacheService.getScriptCache().put(
+        "sess_" + jti,
+        JSON.stringify(sess),
+        Math.min(remainingSec, SESSION_CACHE_TTL_SEC)
+      );
+    }
+  }
+
+  if (!sess || !sess.exp || Number(sess.exp) <= nowSec) return { session: null, blocked: false };
   if (expectedTyp && sess.typ !== expectedTyp) return { session: null, blocked: false };
 
   if (sess.typ === "admin") {
@@ -1229,7 +1298,7 @@ function verifySessionDetailed(ss, token, expectedTyp) {
         email: String(admin.email).toLowerCase(),
         role: String(admin.role || "staff").trim().toLowerCase(),
         admin: admin,
-        expires_at: new Date(sess.exp * 1000).toISOString(),
+        expires_at: new Date(Number(sess.exp) * 1000).toISOString(),
       },
     };
   }
@@ -1248,7 +1317,7 @@ function verifySessionDetailed(ss, token, expectedTyp) {
         jti: jti,
         email: String(user.email).toLowerCase(),
         user: user,
-        expires_at: new Date(sess.exp * 1000).toISOString(),
+        expires_at: new Date(Number(sess.exp) * 1000).toISOString(),
       },
     };
   }
@@ -1260,8 +1329,29 @@ function verifySession(ss, token, expectedTyp) {
   return verifySessionDetailed(ss, token, expectedTyp).session;
 }
 
-function revokeSession(jti) {
-  if (jti) CacheService.getScriptCache().remove("sess_" + jti);
+function revokeSession(ss, jti) {
+  if (!jti) return;
+  CacheService.getScriptCache().remove("sess_" + jti);
+  if (!ss) return;
+  const rows = readRows(ss, "Sessions");
+  if (rows.length === 0) return;
+  const nowSec = Math.floor(Date.now() / 1000);
+  let changed = false;
+  const kept = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const rJti = String(r.jti || "").trim();
+    const rExp = Number(r.exp) || 0;
+    const rRevoked = String(r.revoked_at || "").trim();
+    if (!rJti || rJti === jti || rRevoked || rExp <= nowSec) {
+      changed = true;
+      continue;
+    }
+    kept.push(r);
+  }
+  if (changed) {
+    writeAllRows(ss, "Sessions", kept);
+  }
 }
 
 function checkLoginRateLimit(identifier) {
@@ -2359,7 +2449,7 @@ function doPost(e) {
           writeAllRows(ss, "AdminAuth", freshAdmins);
         }
         const role = String(freshAdmins[fIdx].role || "staff").trim().toLowerCase();
-        const sess = issueSession("admin", freshAdmins[fIdx].email, role);
+        const sess = issueSession(ss, "admin", freshAdmins[fIdx].email, role);
         appendAudit(ss, freshAdmins[fIdx].email, "LOGIN", "AdminAuth", "SUCCESS", "Login admin");
         return ok({
           token: sess.token,
@@ -2372,14 +2462,13 @@ function doPost(e) {
     if (endpoint === "/auth/logout" && method === "POST") {
       const sess = verifySession(ss, token, null);
       if (!sess) return fail(401, "Sesi berakhir atau tidak terautentikasi");
-      if (sess.typ === "admin") {
-        withLock(function () {
+      return withLock(function () {
+        if (sess.typ === "admin") {
           appendAudit(ss, sess.email, "LOGOUT", "AdminAuth", "SUCCESS", "Logout admin");
-          return null;
-        });
-      }
-      revokeSession(sess.jti);
-      return ok({});
+        }
+        revokeSession(ss, sess.jti);
+        return ok({});
+      });
     }
 
     if (endpoint === "/auth/user/register" && method === "POST") {
@@ -2512,7 +2601,7 @@ function doPost(e) {
         }
         appendAudit(ss, email, "CREATE", "Users:" + user.id, "SUCCESS", "Registrasi member");
 
-        const sess = issueSession("member", email, "member");
+        const sess = issueSession(ss, "member", email, "member");
         return ok({
           token: sess.token,
           user: sanitizeUser(user),
@@ -2580,7 +2669,7 @@ function doPost(e) {
         freshUsers[fIdx].last_login = new Date().toISOString();
         writeAllRows(ss, "Users", freshUsers);
 
-        const sess = issueSession("member", freshUsers[fIdx].email, "member");
+        const sess = issueSession(ss, "member", freshUsers[fIdx].email, "member");
         appendAudit(ss, freshUsers[fIdx].email, "LOGIN", "Users:" + freshUsers[fIdx].id, "SUCCESS", "Login member");
         return ok({
           token: sess.token,
@@ -3243,7 +3332,7 @@ function doPost(e) {
         writeAllRows(ss, "AdminAuth", admins);
         bumpAdminPasswordVersion(adminSess.email);
         appendAudit(ss, adminSess.email, "PASSWORD_CHANGE", "AdminAuth:" + admins[idx].id, "SUCCESS", "Ubah password admin");
-        revokeSession(adminSess.jti);
+        revokeSession(ss, adminSess.jti);
         return ok({ require_relogin: true });
       });
     }
@@ -3807,7 +3896,9 @@ function doPost(e) {
     if (endpoint === "/backup" && method === "GET") {
       if (!isOwner) return fail(403, "Akses ditolak");
       const dump = {};
-      const sheetNames = Object.keys(SHEET_SCHEMAS);
+      const sheetNames = Object.keys(SHEET_SCHEMAS).filter(function (name) {
+        return name !== "Sessions";
+      });
       const cachedVouchers = readRows(ss, "Vouchers");
       const backupVoucherIndex = buildVoucherIndex(cachedVouchers);
       sheetNames.forEach(function (s) {

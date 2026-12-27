@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -37,6 +37,10 @@ import { useStorefrontData } from '@/lib/storefront-data';
 import { usePresence } from '@/lib/use-presence';
 import { CartPanelContent } from './CartPanelContent';
 import { NotificationsDrawer } from './NotificationsDrawer';
+
+// Persist last active mobile bottom-nav tab index across route transitions so the
+// sliding pill & directional page slide animate smoothly from the previous tab.
+let persistedMobileTabIndex = 0;
 
 export interface StorefrontShellProps {
   children: React.ReactNode;
@@ -141,6 +145,59 @@ export function StorefrontShell({
   const isMobileMenuActive = isCatalogHome && (mobileHomeSection === 'menu' || isBranchesActive);
   const isMobileOrdersActive = isTrackRoute || isHistoryRoute;
   const isMobileAccountActive = isAccountRoute && !isHistoryRoute;
+
+  const activeMobileTabIndex = isMobileHomeActive
+    ? 0
+    : isMobileMenuActive
+      ? 1
+      : isMobileOrdersActive
+        ? 2
+        : isMobileAccountActive
+          ? 3
+          : -1;
+
+  // Determine directional slide on route mount (right if moving to higher index, left if lower)
+  const [slideDirection] = useState<'none' | 'left' | 'right'>(() => {
+    if (activeMobileTabIndex < 0 || activeMobileTabIndex === persistedMobileTabIndex) {
+      return 'none';
+    }
+    return activeMobileTabIndex > persistedMobileTabIndex ? 'right' : 'left';
+  });
+
+  // Start sliding capsule at previous tab index on mount, then glide to activeMobileTabIndex on next frame
+  const [visualTabIndex, setVisualTabIndex] = useState<number>(() =>
+    activeMobileTabIndex >= 0 ? persistedMobileTabIndex : -1,
+  );
+
+  useEffect(() => {
+    if (activeMobileTabIndex < 0) {
+      setVisualTabIndex(-1);
+      return;
+    }
+    const rafId = window.requestAnimationFrame(() => {
+      setVisualTabIndex(activeMobileTabIndex);
+      persistedMobileTabIndex = activeMobileTabIndex;
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [activeMobileTabIndex]);
+
+  // Trigger subtle spring bounce/jiggle on Floating Cart Pill whenever item quantity changes
+  const prevCartQtyRef = useRef<number>(totalQty);
+  const [cartBumpTick, setCartBumpTick] = useState<number>(0);
+  useEffect(() => {
+    const prev = prevCartQtyRef.current;
+    prevCartQtyRef.current = totalQty;
+    if (totalQty > 0 && prev > 0 && totalQty !== prev) {
+      setCartBumpTick((n) => n + 1);
+    }
+  }, [totalQty]);
+
+  const mobileViewAnimClass =
+    slideDirection === 'right'
+      ? 'ax-mobile-slide-right'
+      : slideDirection === 'left'
+        ? 'ax-mobile-slide-left'
+        : 'ax-mobile-view-enter';
 
   const hasActiveVoucher = useMemo(
     () =>
@@ -791,9 +848,9 @@ export function StorefrontShell({
 
           <main
             id="main-content"
-            className="flex-1 min-w-0 px-3 sm:px-5 lg:px-6 pt-3.5 md:pt-4 pb-44 md:pb-36 lg:pb-10"
+            className="flex-1 min-w-0 overflow-x-clip px-3 sm:px-5 lg:px-6 pt-3.5 md:pt-4 pb-44 md:pb-36 lg:pb-10"
           >
-            <div key={location.pathname} className="ax-mobile-view-enter">
+            <div key={location.pathname} className={mobileViewAnimClass}>
               {children}
             </div>
           </main>
@@ -833,10 +890,13 @@ export function StorefrontShell({
           className="ax-floating-cart lg:hidden fixed left-3 right-3 z-40 bottom-[calc(var(--mobile-bottom-nav-h)+12px+env(safe-area-inset-bottom,0px))] md:bottom-[calc(var(--bottom-nav-h)+10px+env(safe-area-inset-bottom,0px))]"
         >
           <button
+            key={cartBumpTick > 0 ? `cart-bump-${cartBumpTick}` : 'cart-idle'}
             type="button"
             tabIndex={showFloatingCart ? 0 : -1}
             onClick={() => setCartSheetOpen(true)}
-            className="ax-pressable ax-mobile-tap-card w-full min-h-[54px] md:min-h-[52px] px-3.5 py-2 rounded-full md:rounded-[var(--radius-container)] flex items-center justify-between gap-3 cursor-pointer ax-frosted-surface backdrop-blur-md"
+            className={`ax-pressable ax-mobile-tap-card ${
+              cartBumpTick > 0 ? 'ax-cart-pill-bump' : ''
+            } w-full min-h-[54px] md:min-h-[52px] px-3.5 py-2 rounded-full md:rounded-[var(--radius-container)] flex items-center justify-between gap-3 cursor-pointer ax-frosted-surface backdrop-blur-md`}
             style={{
               color: 'var(--color-text-primary)',
               border: '1px solid var(--color-border-subtle)',
@@ -884,7 +944,7 @@ export function StorefrontShell({
         </div>
       ) : null}
 
-      {/* Mobile-Only 4-Tab Native Bottom Navigation Bar (< 768px) */}
+      {/* Mobile-Only 4-Tab Native Bottom Navigation Bar with Physical Sliding Capsule (< 768px) */}
       <nav
         aria-label="Mobile Navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 ax-frosted-surface backdrop-blur-md"
@@ -895,30 +955,51 @@ export function StorefrontShell({
         }}
       >
         <div
-          className="grid items-stretch h-[64px] px-2"
+          className="relative grid items-stretch h-[64px] px-2"
           style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}
         >
+          {/* Physical Sliding Pill / Capsule Indicator behind the 4 tabs */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-1.5 left-2 right-2"
+          >
+            <div
+              data-testid="mobile-nav-sliding-pill"
+              data-active-index={visualTabIndex}
+              className="ax-mobile-nav-pill h-full w-1/4 px-1 flex items-center justify-center"
+              style={
+                {
+                  '--ax-nav-idx': Math.max(0, visualTabIndex),
+                  opacity: visualTabIndex >= 0 ? 1 : 0,
+                } as CSSProperties
+              }
+            >
+              <div
+                className="w-full h-full max-w-[78px] rounded-2xl"
+                style={{
+                  backgroundColor: 'var(--color-accent)',
+                  boxShadow: 'var(--shadow-low)',
+                }}
+              />
+            </div>
+          </div>
+
           <Link
             to="/"
             onClick={handleHomeNav}
             aria-current={isMobileHomeActive ? 'page' : undefined}
             data-active={isMobileHomeActive ? 'true' : undefined}
-            className="ax-mobile-tap-icon flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[48px] px-1 no-underline"
+            className="ax-mobile-tap-icon relative z-10 flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[48px] px-1 no-underline"
             style={{
-              color: isMobileHomeActive ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
+              color: isMobileHomeActive ? 'var(--color-on-accent)' : 'var(--color-text-secondary)',
             }}
           >
             <span
-              className={`inline-flex items-center justify-center w-11 h-7 rounded-full transition-colors duration-[var(--motion-fast)] ${
+              className={`ax-mobile-nav-icon inline-flex items-center justify-center ${
                 isMobileHomeActive ? 'ax-nav-icon-active' : ''
               }`}
-              style={
-                isMobileHomeActive
-                  ? { backgroundColor: 'var(--color-accent)', color: 'var(--color-on-accent)' }
-                  : undefined
-              }
             >
-              <Home className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+              <Home className="w-[19px] h-[19px] shrink-0" aria-hidden="true" />
             </span>
             <span
               className={`text-[11px] leading-tight truncate max-w-full ${
@@ -934,22 +1015,17 @@ export function StorefrontShell({
             onClick={handleMenuNav}
             aria-current={isMobileMenuActive ? 'page' : undefined}
             data-active={isMobileMenuActive ? 'true' : undefined}
-            className="ax-mobile-tap-icon flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[48px] px-1 no-underline"
+            className="ax-mobile-tap-icon relative z-10 flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[48px] px-1 no-underline"
             style={{
-              color: isMobileMenuActive ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
+              color: isMobileMenuActive ? 'var(--color-on-accent)' : 'var(--color-text-secondary)',
             }}
           >
             <span
-              className={`inline-flex items-center justify-center w-11 h-7 rounded-full transition-colors duration-[var(--motion-fast)] ${
+              className={`ax-mobile-nav-icon inline-flex items-center justify-center ${
                 isMobileMenuActive ? 'ax-nav-icon-active' : ''
               }`}
-              style={
-                isMobileMenuActive
-                  ? { backgroundColor: 'var(--color-accent)', color: 'var(--color-on-accent)' }
-                  : undefined
-              }
             >
-              <UtensilsCrossed className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+              <UtensilsCrossed className="w-[19px] h-[19px] shrink-0" aria-hidden="true" />
             </span>
             <span
               className={`text-[11px] leading-tight truncate max-w-full ${
@@ -964,24 +1040,19 @@ export function StorefrontShell({
             to={memberToken ? '/akun/riwayat' : '/lacak-pesanan'}
             aria-current={isMobileOrdersActive ? 'page' : undefined}
             data-active={isMobileOrdersActive ? 'true' : undefined}
-            className="ax-mobile-tap-icon flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[48px] px-1 no-underline"
+            className="ax-mobile-tap-icon relative z-10 flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[48px] px-1 no-underline"
             style={{
               color: isMobileOrdersActive
-                ? 'var(--color-text-primary)'
+                ? 'var(--color-on-accent)'
                 : 'var(--color-text-secondary)',
             }}
           >
             <span
-              className={`inline-flex items-center justify-center w-11 h-7 rounded-full transition-colors duration-[var(--motion-fast)] ${
+              className={`ax-mobile-nav-icon inline-flex items-center justify-center ${
                 isMobileOrdersActive ? 'ax-nav-icon-active' : ''
               }`}
-              style={
-                isMobileOrdersActive
-                  ? { backgroundColor: 'var(--color-accent)', color: 'var(--color-on-accent)' }
-                  : undefined
-              }
             >
-              <ClipboardList className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+              <ClipboardList className="w-[19px] h-[19px] shrink-0" aria-hidden="true" />
             </span>
             <span
               className={`text-[11px] leading-tight truncate max-w-full ${
@@ -996,24 +1067,19 @@ export function StorefrontShell({
             to={memberToken ? '/akun' : '/akun/masuk'}
             aria-current={isMobileAccountActive ? 'page' : undefined}
             data-active={isMobileAccountActive ? 'true' : undefined}
-            className="ax-mobile-tap-icon flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[48px] px-1 no-underline"
+            className="ax-mobile-tap-icon relative z-10 flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[48px] px-1 no-underline"
             style={{
               color: isMobileAccountActive
-                ? 'var(--color-text-primary)'
+                ? 'var(--color-on-accent)'
                 : 'var(--color-text-secondary)',
             }}
           >
             <span
-              className={`inline-flex items-center justify-center w-11 h-7 rounded-full transition-colors duration-[var(--motion-fast)] ${
+              className={`ax-mobile-nav-icon inline-flex items-center justify-center ${
                 isMobileAccountActive ? 'ax-nav-icon-active' : ''
               }`}
-              style={
-                isMobileAccountActive
-                  ? { backgroundColor: 'var(--color-accent)', color: 'var(--color-on-accent)' }
-                  : undefined
-              }
             >
-              <User className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+              <User className="w-[19px] h-[19px] shrink-0" aria-hidden="true" />
             </span>
             <span
               className={`text-[11px] leading-tight truncate max-w-full ${

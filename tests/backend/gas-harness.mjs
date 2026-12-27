@@ -350,5 +350,8 @@ export function createGasEnv({ forceLockFail = false, throwOnRead = false } = {}
     advanceClockMs(ms) {
       clockOffsetMs += ms;
     },
+    clearCache() {
+      cacheStore.clear();
+    },
   };
 }
