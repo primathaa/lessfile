@@ -40,19 +40,24 @@ export function MobileProductDetailSheet({ item, onClose }: MobileProductDetailS
     }
   }, [item]);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
     const timer = window.setTimeout(() => {
-      panelRef.current?.focus();
+      if (panelRef.current && !panelRef.current.contains(document.activeElement)) {
+        panelRef.current.focus();
+      }
     }, 10);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
       }
     };
     document.addEventListener('keydown', onKeyDown);
@@ -61,7 +66,7 @@ export function MobileProductDetailSheet({ item, onClose }: MobileProductDetailS
       document.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = prevOverflow;
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!mounted || !activeItem) return null;
   if (typeof document === 'undefined') return null;

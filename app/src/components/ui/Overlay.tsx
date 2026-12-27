@@ -23,6 +23,8 @@ function useModalAccessibility(
   containerRef: React.RefObject<HTMLDivElement | null>,
 ) {
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -33,6 +35,8 @@ function useModalAccessibility(
     const focusTimer = window.setTimeout(() => {
       const container = containerRef.current;
       if (!container) return;
+      // Never hijack focus if the user already focused an input/control inside the modal
+      if (document.activeElement && container.contains(document.activeElement)) return;
       const focusables = getFocusableElements(container);
       if (focusables.length > 0) {
         focusables[0].focus();
@@ -44,7 +48,7 @@ function useModalAccessibility(
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key === 'Tab') {
@@ -76,7 +80,7 @@ function useModalAccessibility(
         previousFocusRef.current.focus();
       }
     };
-  }, [open, onClose, containerRef]);
+  }, [open, containerRef]);
 }
 
 export interface DialogProps {

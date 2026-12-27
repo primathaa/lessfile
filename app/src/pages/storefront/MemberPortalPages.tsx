@@ -137,6 +137,148 @@ function useRequireMemberAuth() {
   return { memberToken, memberUser, memberLoading };
 }
 
+interface ProfileFormFieldsProps {
+  name: string;
+  username: string;
+  email: string;
+  phone: string;
+  branch: string;
+  address: string;
+  branches: string[];
+  error: string | null;
+  saving: boolean;
+  isMaintenance: boolean;
+  phoneInputRef?: React.RefObject<HTMLInputElement | null>;
+  onNameChange: (value: string) => void;
+  onUsernameChange: (value: string) => void;
+  onPhoneChange: (value: string) => void;
+  onBranchChange: (value: string) => void;
+  onAddressChange: (value: string) => void;
+  onSubmit: (e: React.FormEvent) => void;
+}
+
+function ProfileFormFields({
+  name,
+  username,
+  email,
+  phone,
+  branch,
+  address,
+  branches,
+  error,
+  saving,
+  isMaintenance,
+  phoneInputRef,
+  onNameChange,
+  onUsernameChange,
+  onPhoneChange,
+  onBranchChange,
+  onAddressChange,
+  onSubmit,
+}: ProfileFormFieldsProps) {
+  const { t } = useI18n();
+
+  return (
+    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-3.5">
+      <p className="text-[13px] m-0" style={{ color: 'var(--color-text-secondary)' }}>
+        {t('account.profileSubtitle')}
+      </p>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <Field label={t('account.nameLabel')} required>
+          {({ id }) => (
+            <Input
+              id={id}
+              autoComplete="name"
+              value={name}
+              onChange={(e) => onNameChange(e.target.value)}
+            />
+          )}
+        </Field>
+
+        <Field label={t('account.usernameLabel')} required>
+          {({ id }) => (
+            <Input
+              id={id}
+              autoComplete="username"
+              value={username}
+              onChange={(e) => onUsernameChange(e.target.value)}
+            />
+          )}
+        </Field>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <Field label={t('account.emailLabel')}>
+          {({ id }) => <Input id={id} type="email" value={email} disabled />}
+        </Field>
+
+        <Field label={t('account.phoneLabel')}>
+          {({ id }) => (
+            <Input
+              ref={phoneInputRef}
+              id={id}
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              value={phone}
+              onChange={(e) => onPhoneChange(e.target.value)}
+              placeholder={t('account.phonePlaceholder')}
+            />
+          )}
+        </Field>
+      </div>
+
+      <Field label={t('account.branchLabel')}>
+        {({ id }) => (
+          <Select id={id} value={branch} onChange={(e) => onBranchChange(e.target.value)}>
+            <option value="">{t('cart.branchPlaceholder')}</option>
+            {branches.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
+
+      <Field label={t('account.addressLabel')}>
+        {({ id }) => (
+          <Textarea
+            id={id}
+            rows={2}
+            value={address}
+            onChange={(e) => onAddressChange(e.target.value)}
+            placeholder={t('account.addressPlaceholder')}
+          />
+        )}
+      </Field>
+
+      {error ? (
+        <p
+          role="alert"
+          className="text-[13px] font-medium m-0"
+          style={{ color: 'var(--color-error)' }}
+        >
+          {error}
+        </p>
+      ) : null}
+
+      <div className="flex justify-end">
+        <Button
+          type="submit"
+          variant="primary"
+          loading={saving}
+          disabled={isMaintenance}
+          className="w-full md:w-auto rounded-full md:rounded-[var(--radius-element)]"
+        >
+          {t('account.saveProfileBtn')}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 export function MemberProfilePage() {
   const { t } = useI18n();
   const location = useLocation();
@@ -219,8 +361,19 @@ export function MemberProfilePage() {
     return raw.slice(0, 2).toUpperCase();
   }, [memberUser?.name, memberUser?.username]);
 
+  const lastSyncedUserSigRef = useRef<string | null>(null);
   useEffect(() => {
     if (!memberUser) return;
+    const sig = JSON.stringify([
+      memberUser.id || '',
+      memberUser.name || '',
+      memberUser.username || '',
+      memberUser.phone || '',
+      memberUser.branch || '',
+      memberUser.address || '',
+    ]);
+    if (lastSyncedUserSigRef.current === sig) return;
+    lastSyncedUserSigRef.current = sig;
     setName(memberUser.name || '');
     setUsername(memberUser.username || '');
     setPhone(memberUser.phone || '');
@@ -284,95 +437,6 @@ export function MemberProfilePage() {
   };
 
   if (!memberToken) return null;
-
-  const profileFormFields = (
-    <form onSubmit={(e) => void handleSave(e)} noValidate className="flex flex-col gap-3.5">
-      <p className="text-[13px] m-0" style={{ color: 'var(--color-text-secondary)' }}>
-        {t('account.profileSubtitle')}
-      </p>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-        <Field label={t('account.nameLabel')} required>
-          {({ id }) => (
-            <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />
-          )}
-        </Field>
-
-        <Field label={t('account.usernameLabel')} required>
-          {({ id }) => (
-            <Input id={id} value={username} onChange={(e) => setUsername(e.target.value)} />
-          )}
-        </Field>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-        <Field label={t('account.emailLabel')}>
-          {({ id }) => <Input id={id} value={memberUser?.email ?? ''} disabled />}
-        </Field>
-
-        <Field label={t('account.phoneLabel')}>
-          {({ id }) => (
-            <Input
-              ref={phoneInputRef}
-              id={id}
-              type="tel"
-              inputMode="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder={t('account.phonePlaceholder')}
-            />
-          )}
-        </Field>
-      </div>
-
-      <Field label={t('account.branchLabel')}>
-        {({ id }) => (
-          <Select id={id} value={branch} onChange={(e) => setBranch(e.target.value)}>
-            <option value="">{t('cart.branchPlaceholder')}</option>
-            {branches.map((b) => (
-              <option key={b} value={b}>
-                {b}
-              </option>
-            ))}
-          </Select>
-        )}
-      </Field>
-
-      <Field label={t('account.addressLabel')}>
-        {({ id }) => (
-          <Textarea
-            id={id}
-            rows={2}
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
-            placeholder={t('account.addressPlaceholder')}
-          />
-        )}
-      </Field>
-
-      {error ? (
-        <p
-          role="alert"
-          className="text-[13px] font-medium m-0"
-          style={{ color: 'var(--color-error)' }}
-        >
-          {error}
-        </p>
-      ) : null}
-
-      <div className="flex justify-end">
-        <Button
-          type="submit"
-          variant="primary"
-          loading={saving}
-          disabled={isMaintenance}
-          className="w-full md:w-auto rounded-full md:rounded-[var(--radius-element)]"
-        >
-          {t('account.saveProfileBtn')}
-        </Button>
-      </div>
-    </form>
-  );
 
   return (
     <StorefrontShell
@@ -749,7 +813,24 @@ export function MemberProfilePage() {
             title={t('account.menuEditProfile')}
             closeLabel={t('common.close')}
           >
-            {profileFormFields}
+            <ProfileFormFields
+              name={name}
+              username={username}
+              email={memberUser?.email ?? ''}
+              phone={phone}
+              branch={branch}
+              address={address}
+              branches={branches}
+              error={error}
+              saving={saving}
+              isMaintenance={isMaintenance}
+              onNameChange={setName}
+              onUsernameChange={setUsername}
+              onPhoneChange={setPhone}
+              onBranchChange={setBranch}
+              onAddressChange={setAddress}
+              onSubmit={(e) => void handleSave(e)}
+            />
           </Sheet>
         </div>
 
@@ -808,7 +889,27 @@ export function MemberProfilePage() {
               <Skeleton className="h-24 w-full" />
             </Card>
           ) : (
-            <Card>{profileFormFields}</Card>
+            <Card>
+              <ProfileFormFields
+                name={name}
+                username={username}
+                email={memberUser?.email ?? ''}
+                phone={phone}
+                branch={branch}
+                address={address}
+                branches={branches}
+                error={error}
+                saving={saving}
+                isMaintenance={isMaintenance}
+                phoneInputRef={phoneInputRef}
+                onNameChange={setName}
+                onUsernameChange={setUsername}
+                onPhoneChange={setPhone}
+                onBranchChange={setBranch}
+                onAddressChange={setAddress}
+                onSubmit={(e) => void handleSave(e)}
+              />
+            </Card>
           )}
         </div>
       </div>
@@ -1077,6 +1178,7 @@ export function MemberAddressesPage() {
                     id={id}
                     type="tel"
                     inputMode="tel"
+                    autoComplete="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder={t('addresses.phonePlaceholder')}
