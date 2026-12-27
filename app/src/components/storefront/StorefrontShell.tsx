@@ -3,13 +3,18 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   Bell,
+  ChevronDown,
+  ClipboardList,
   Clock,
+  ExternalLink,
+  Home,
   MapPin,
   Moon,
   PackageSearch,
   Search,
   ShoppingBag,
   SlidersHorizontal,
+  Store,
   Sun,
   User,
   UtensilsCrossed,
@@ -37,22 +42,30 @@ export interface StorefrontShellProps {
   children: React.ReactNode;
   activeCategoryKey?: string;
   activeSection?: 'menu' | 'branches';
+  mobileHomeSection?: 'home' | 'menu';
   onSelectCategory?: (key: string) => void;
+  onSelectHome?: () => void;
   onSelectMenu?: () => void;
   onSelectBranches?: () => void;
   searchQuery?: string;
   onSearchChange?: (q: string) => void;
+  openNotifSignal?: number;
+  openPrefsSignal?: number;
 }
 
 export function StorefrontShell({
   children,
   activeCategoryKey = 'all',
   activeSection,
+  mobileHomeSection = 'home',
   onSelectCategory,
+  onSelectHome,
   onSelectMenu,
   onSelectBranches,
   searchQuery = '',
   onSearchChange,
+  openNotifSignal = 0,
+  openPrefsSignal = 0,
 }: StorefrontShellProps) {
   const { t, tc, locale, setLocale } = useI18n();
   const { theme, setTheme, toggleTheme } = useTheme();
@@ -60,6 +73,7 @@ export function StorefrontShell({
   const navigate = useNavigate();
   const {
     categories,
+    business,
     settings,
     isMaintenance,
     announcements,
@@ -71,9 +85,19 @@ export function StorefrontShell({
 
   const [notifOpen, setNotifOpen] = useState(false);
   const [prefsOpen, setPrefsOpen] = useState(false);
+  const [branchSheetOpen, setBranchSheetOpen] = useState(false);
+  const [selectedMobileBranch, setSelectedMobileBranch] = useState<string>('');
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
   const [tabletCartOpen, setTabletCartOpen] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (openNotifSignal > 0) setNotifOpen(true);
+  }, [openNotifSignal]);
+
+  useEffect(() => {
+    if (openPrefsSignal > 0) setPrefsOpen(true);
+  }, [openPrefsSignal]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -103,6 +127,7 @@ export function StorefrontShell({
   const isCatalogHome = location.pathname === '/' || location.pathname === '';
   const isCartRoute = location.pathname.startsWith('/cart');
   const isTrackRoute = location.pathname.startsWith('/lacak-pesanan');
+  const isHistoryRoute = location.pathname.startsWith('/akun/riwayat');
   const isAccountRoute = location.pathname.startsWith('/akun');
 
   const isBranchesActive =
@@ -112,8 +137,27 @@ export function StorefrontShell({
         (location.hash === '#cabang' || location.hash === '#branches')));
   const isMenuActive = isCatalogHome && !isBranchesActive;
 
+  const isMobileHomeActive = isCatalogHome && mobileHomeSection === 'home' && !isBranchesActive;
+  const isMobileMenuActive = isCatalogHome && (mobileHomeSection === 'menu' || isBranchesActive);
+  const isMobileOrdersActive = isTrackRoute || isHistoryRoute;
+  const isMobileAccountActive = isAccountRoute && !isHistoryRoute;
+
+  const hasActiveVoucher = useMemo(
+    () =>
+      announcements.some(
+        (ann) =>
+          Boolean(ann.voucher_code) &&
+          !redeemedVoucherCodes.has(String(ann.voucher_code).trim().toUpperCase()),
+      ),
+    [announcements, redeemedVoucherCodes],
+  );
+  const hasUnreadIndicator = hasActiveVoucher || announcements.length > 0;
+
+  const activeBranchDisplay =
+    selectedMobileBranch || memberUser?.branch || t('shell.region');
+
   const showFloatingCart = totalQty > 0 && !cartSheetOpen && !isCartRoute;
-  const floatingCartPresence = usePresence(showFloatingCart, 175);
+  const floatingCartPresence = usePresence(showFloatingCart, 240);
 
   const evaluated = evaluateVoucher(announcements, Boolean(memberToken), redeemedVoucherCodes);
   const discountIdr = evaluated && !evaluated.errorReason ? evaluated.discountIdr : 0;
@@ -146,10 +190,23 @@ export function StorefrontShell({
     }
   };
 
+  const handleHomeNav = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (isCatalogHome && onSelectHome) {
+      e.preventDefault();
+      onSelectHome();
+    } else if (isCatalogHome) {
+      e.preventDefault();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const handleMenuNav = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (isCatalogHome && onSelectMenu) {
       e.preventDefault();
       onSelectMenu();
+    } else if (!isCatalogHome) {
+      e.preventDefault();
+      navigate('/', { state: { scrollToCatalog: true } });
     }
   };
 
@@ -176,9 +233,163 @@ export function StorefrontShell({
         </div>
       ) : null}
 
-      {/* Mobile & Sub-1024 Header (D-03: brand >=96px at 320px + max 2 right icon controls + row 2 search) */}
+      {/* Mobile-Only Native F&B Header (< 768px) */}
       <header
-        className="lg:hidden sticky top-0 z-40 ax-frosted-surface backdrop-blur-md"
+        className="md:hidden sticky top-0 z-40 ax-frosted-surface backdrop-blur-md"
+        style={{
+          borderBottom: '1px solid var(--color-border-subtle)',
+          boxShadow: 'var(--shadow-low)',
+        }}
+      >
+        <div className="h-[60px] px-3 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            aria-label={t('shell.selectBranchAria')}
+            onClick={() => setBranchSheetOpen(true)}
+            className="ax-mobile-tap-card flex items-center gap-2.5 min-w-0 min-h-[44px] flex-1 text-left bg-transparent border-0 p-0 cursor-pointer"
+          >
+            <img
+              src={logoSrc}
+              alt={settings.store_name || t('shell.brandName')}
+              width={36}
+              height={36}
+              className="w-9 h-9 rounded-full object-cover shrink-0"
+              style={{ border: '2px solid var(--color-accent)' }}
+            />
+            <div className="min-w-0 flex-1">
+              <div
+                className="text-[14px] font-extrabold leading-tight truncate"
+                style={{ color: 'var(--color-text-primary)' }}
+              >
+                {settings.store_name || t('shell.brandName')}
+              </div>
+              <div
+                className="text-[11px] font-semibold leading-tight flex items-center gap-1 min-w-0 mt-0.5"
+                style={{ color: 'var(--color-text-secondary)' }}
+              >
+                {outletStatus === 'open' ? (
+                  <span
+                    className="ax-live-dot"
+                    aria-hidden="true"
+                    style={{ color: 'var(--color-success)', width: '6px', height: '6px' }}
+                  />
+                ) : (
+                  <span
+                    className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                    aria-hidden="true"
+                    style={{
+                      backgroundColor:
+                        outletStatus === 'maintenance'
+                          ? 'var(--color-warning)'
+                          : 'var(--color-error)',
+                    }}
+                  />
+                )}
+                <span className="truncate min-w-0">{activeBranchDisplay}</span>
+                <ChevronDown className="w-3 h-3 shrink-0 opacity-75" aria-hidden="true" />
+              </div>
+            </div>
+          </button>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              aria-label={t('notif.aria')}
+              onClick={() => setNotifOpen(true)}
+              className="ax-mobile-tap-icon relative inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer"
+              style={{
+                backgroundColor: 'var(--color-bg-surface)',
+                color: 'var(--color-text-primary)',
+                border: '1px solid var(--color-border-subtle)',
+              }}
+            >
+              <Bell className="w-[18px] h-[18px]" aria-hidden="true" />
+              {hasUnreadIndicator ? (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-2 right-2 w-2.5 h-2.5 rounded-full"
+                  style={{
+                    backgroundColor: 'var(--color-accent-secondary)',
+                    border: '2px solid var(--color-bg-surface)',
+                  }}
+                />
+              ) : null}
+            </button>
+
+            <button
+              type="button"
+              aria-label={t('theme.toggleAria')}
+              onClick={toggleTheme}
+              className="ax-mobile-tap-icon inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer"
+              style={{
+                backgroundColor: 'var(--color-bg-surface)',
+                color: 'var(--color-text-primary)',
+                border: '1px solid var(--color-border-subtle)',
+              }}
+            >
+              {theme === 'Dark' ? (
+                <Sun className="w-[18px] h-[18px]" aria-hidden="true" />
+              ) : (
+                <Moon className="w-[18px] h-[18px]" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              aria-label={t('lang.label')}
+              onClick={() => setLocale(locale === 'id' ? 'en' : 'id')}
+              className="ax-mobile-tap-icon inline-flex items-center justify-center min-w-[40px] h-10 px-2 rounded-full text-[12px] font-extrabold cursor-pointer"
+              style={{
+                backgroundColor: 'var(--color-bg-surface)',
+                color: 'var(--color-text-primary)',
+                border: '1px solid var(--color-border-subtle)',
+              }}
+            >
+              {locale === 'id' ? t('lang.shortId') : t('lang.shortEn')}
+            </button>
+          </div>
+        </div>
+
+        {isCatalogHome && onSearchChange ? (
+          <div className="px-3 pb-3">
+            <div className="relative flex items-center w-full">
+              <Search
+                className="w-4 h-4 absolute left-3.5 pointer-events-none"
+                style={{ color: 'var(--color-text-secondary)' }}
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                aria-label={t('menu.searchLabel')}
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder={t('menu.searchPlaceholder')}
+                className="w-full min-h-[44px] pl-10 pr-11 rounded-full text-[16px] leading-normal transition-colors duration-[var(--motion-fast)]"
+                style={{
+                  backgroundColor: 'var(--color-bg-muted)',
+                  color: 'var(--color-text-primary)',
+                  border: '1px solid var(--color-border-subtle)',
+                }}
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  aria-label={t('menu.clearSearch')}
+                  onClick={() => onSearchChange('')}
+                  className="ax-mobile-tap-icon absolute right-1 inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer bg-transparent border-0"
+                  style={{ color: 'var(--color-text-secondary)' }}
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </header>
+
+      {/* Tablet Header (768px-1023px ONLY — preserved 100% intact) */}
+      <header
+        className="hidden md:block lg:hidden sticky top-0 z-40 ax-frosted-surface backdrop-blur-md"
         style={{
           borderBottom: '1px solid var(--color-border-subtle)',
           boxShadow: 'var(--shadow-low)',
@@ -580,13 +791,15 @@ export function StorefrontShell({
 
           <main
             id="main-content"
-            className="flex-1 min-w-0 px-3 sm:px-5 lg:px-6 pt-4 pb-36 lg:pb-10"
+            className="flex-1 min-w-0 px-3 sm:px-5 lg:px-6 pt-3.5 md:pt-4 pb-44 md:pb-36 lg:pb-10"
           >
-            {children}
+            <div key={location.pathname} className="ax-mobile-view-enter">
+              {children}
+            </div>
           </main>
 
           <footer
-            className="px-4 lg:px-6 py-5 pb-28 lg:pb-6 text-[12px]"
+            className="px-4 lg:px-6 py-5 pb-36 md:pb-28 lg:pb-6 text-[12px]"
             style={{
               color: 'var(--color-text-secondary)',
               borderTop: '1px solid var(--color-border-subtle)',
@@ -612,21 +825,18 @@ export function StorefrontShell({
         </aside>
       </div>
 
-      {/* Mobile Floating Cart Bar (< 1024px, >= 8px above bottom nav, hidden when sheet open or on /cart, D-05) */}
+      {/* Floating Cart Pill (Mobile < 768px rounded-full pill above 4-tab nav; Tablet 768-1023px preserved intact) */}
       {floatingCartPresence.mounted ? (
         <div
           data-state={floatingCartPresence.state}
           aria-hidden={!showFloatingCart || undefined}
-          className="ax-floating-cart lg:hidden fixed left-3 right-3 z-40"
-          style={{
-            bottom: 'calc(var(--bottom-nav-h) + 10px + env(safe-area-inset-bottom, 0px))',
-          }}
+          className="ax-floating-cart lg:hidden fixed left-3 right-3 z-40 bottom-[calc(var(--mobile-bottom-nav-h)+12px+env(safe-area-inset-bottom,0px))] md:bottom-[calc(var(--bottom-nav-h)+10px+env(safe-area-inset-bottom,0px))]"
         >
           <button
             type="button"
             tabIndex={showFloatingCart ? 0 : -1}
             onClick={() => setCartSheetOpen(true)}
-            className="ax-pressable w-full min-h-[52px] px-3.5 py-2 rounded-[var(--radius-container)] flex items-center justify-between gap-3 cursor-pointer ax-frosted-surface backdrop-blur-md"
+            className="ax-pressable ax-mobile-tap-card w-full min-h-[54px] md:min-h-[52px] px-3.5 py-2 rounded-full md:rounded-[var(--radius-container)] flex items-center justify-between gap-3 cursor-pointer ax-frosted-surface backdrop-blur-md"
             style={{
               color: 'var(--color-text-primary)',
               border: '1px solid var(--color-border-subtle)',
@@ -636,7 +846,7 @@ export function StorefrontShell({
             <div className="flex items-center gap-2.5 min-w-0">
               <PopCountBadge
                 count={totalQty}
-                className="ax-tabular min-w-[28px] h-[28px] px-1.5 rounded-full text-[12px] font-extrabold inline-flex items-center justify-center shrink-0"
+                className="ax-tabular min-w-[30px] h-[30px] md:min-w-[28px] md:h-[28px] px-1.5 rounded-full text-[12px] font-extrabold inline-flex items-center justify-center shrink-0"
                 style={{
                   backgroundColor: 'var(--color-accent-secondary)',
                   color: 'var(--color-on-accent-secondary)',
@@ -646,21 +856,23 @@ export function StorefrontShell({
               </PopCountBadge>
               <div className="text-left min-w-0">
                 <div
-                  className="text-[12px] font-semibold truncate"
-                  style={{ color: 'var(--color-text-primary)' }}
+                  className="text-[11px] md:text-[12px] font-semibold truncate leading-tight"
+                  style={{ color: 'var(--color-text-secondary)' }}
                 >
                   {t('floatingCart.items', { count: totalQty })}
                 </div>
                 <div
-                  className="ax-tabular text-[14px] font-extrabold truncate"
+                  className="ax-tabular text-[14px] font-extrabold truncate leading-tight"
                   style={{ color: 'var(--color-text-primary)' }}
                 >
-                  {formatIdr(finalTotal)}
+                  <span key={`${totalQty}-${finalTotal}`} className="ax-cart-value-pop">
+                    {formatIdr(finalTotal)}
+                  </span>
                 </div>
               </div>
             </div>
             <span
-              className="px-3 py-1.5 rounded-[var(--radius-element)] text-[12px] font-bold whitespace-nowrap shrink-0"
+              className="px-3.5 py-2 md:px-3 md:py-1.5 rounded-full md:rounded-[var(--radius-element)] text-[12px] font-extrabold whitespace-nowrap shrink-0"
               style={{
                 backgroundColor: 'var(--color-accent)',
                 color: 'var(--color-on-accent)',
@@ -672,10 +884,152 @@ export function StorefrontShell({
         </div>
       ) : null}
 
-      {/* Mobile 5-Item Bottom Navigation Bar (< 1024px, height >= 56px, 1-line labels, D-05) */}
+      {/* Mobile-Only 4-Tab Native Bottom Navigation Bar (< 768px) */}
       <nav
         aria-label="Mobile Navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 ax-frosted-surface backdrop-blur-md"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 ax-frosted-surface backdrop-blur-md"
+        style={{
+          borderTop: '1px solid var(--color-border-subtle)',
+          boxShadow: '0 -4px 16px rgba(10, 19, 23, 0.06)',
+          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        }}
+      >
+        <div
+          className="grid items-stretch h-[64px] px-2"
+          style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}
+        >
+          <Link
+            to="/"
+            onClick={handleHomeNav}
+            aria-current={isMobileHomeActive ? 'page' : undefined}
+            data-active={isMobileHomeActive ? 'true' : undefined}
+            className="ax-mobile-tap-icon flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[48px] px-1 no-underline"
+            style={{
+              color: isMobileHomeActive ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
+            }}
+          >
+            <span
+              className={`inline-flex items-center justify-center w-11 h-7 rounded-full transition-colors duration-[var(--motion-fast)] ${
+                isMobileHomeActive ? 'ax-nav-icon-active' : ''
+              }`}
+              style={
+                isMobileHomeActive
+                  ? { backgroundColor: 'var(--color-accent)', color: 'var(--color-on-accent)' }
+                  : undefined
+              }
+            >
+              <Home className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+            </span>
+            <span
+              className={`text-[11px] leading-tight truncate max-w-full ${
+                isMobileHomeActive ? 'font-extrabold' : 'font-semibold'
+              }`}
+            >
+              {t('nav.home')}
+            </span>
+          </Link>
+
+          <Link
+            to="/"
+            onClick={handleMenuNav}
+            aria-current={isMobileMenuActive ? 'page' : undefined}
+            data-active={isMobileMenuActive ? 'true' : undefined}
+            className="ax-mobile-tap-icon flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[48px] px-1 no-underline"
+            style={{
+              color: isMobileMenuActive ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
+            }}
+          >
+            <span
+              className={`inline-flex items-center justify-center w-11 h-7 rounded-full transition-colors duration-[var(--motion-fast)] ${
+                isMobileMenuActive ? 'ax-nav-icon-active' : ''
+              }`}
+              style={
+                isMobileMenuActive
+                  ? { backgroundColor: 'var(--color-accent)', color: 'var(--color-on-accent)' }
+                  : undefined
+              }
+            >
+              <UtensilsCrossed className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+            </span>
+            <span
+              className={`text-[11px] leading-tight truncate max-w-full ${
+                isMobileMenuActive ? 'font-extrabold' : 'font-semibold'
+              }`}
+            >
+              {t('nav.menu')}
+            </span>
+          </Link>
+
+          <Link
+            to={memberToken ? '/akun/riwayat' : '/lacak-pesanan'}
+            aria-current={isMobileOrdersActive ? 'page' : undefined}
+            data-active={isMobileOrdersActive ? 'true' : undefined}
+            className="ax-mobile-tap-icon flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[48px] px-1 no-underline"
+            style={{
+              color: isMobileOrdersActive
+                ? 'var(--color-text-primary)'
+                : 'var(--color-text-secondary)',
+            }}
+          >
+            <span
+              className={`inline-flex items-center justify-center w-11 h-7 rounded-full transition-colors duration-[var(--motion-fast)] ${
+                isMobileOrdersActive ? 'ax-nav-icon-active' : ''
+              }`}
+              style={
+                isMobileOrdersActive
+                  ? { backgroundColor: 'var(--color-accent)', color: 'var(--color-on-accent)' }
+                  : undefined
+              }
+            >
+              <ClipboardList className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+            </span>
+            <span
+              className={`text-[11px] leading-tight truncate max-w-full ${
+                isMobileOrdersActive ? 'font-extrabold' : 'font-semibold'
+              }`}
+            >
+              {t('nav.orders')}
+            </span>
+          </Link>
+
+          <Link
+            to={memberToken ? '/akun' : '/akun/masuk'}
+            aria-current={isMobileAccountActive ? 'page' : undefined}
+            data-active={isMobileAccountActive ? 'true' : undefined}
+            className="ax-mobile-tap-icon flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[48px] px-1 no-underline"
+            style={{
+              color: isMobileAccountActive
+                ? 'var(--color-text-primary)'
+                : 'var(--color-text-secondary)',
+            }}
+          >
+            <span
+              className={`inline-flex items-center justify-center w-11 h-7 rounded-full transition-colors duration-[var(--motion-fast)] ${
+                isMobileAccountActive ? 'ax-nav-icon-active' : ''
+              }`}
+              style={
+                isMobileAccountActive
+                  ? { backgroundColor: 'var(--color-accent)', color: 'var(--color-on-accent)' }
+                  : undefined
+              }
+            >
+              <User className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+            </span>
+            <span
+              className={`text-[11px] leading-tight truncate max-w-full ${
+                isMobileAccountActive ? 'font-extrabold' : 'font-semibold'
+              }`}
+            >
+              {t('nav.account')}
+            </span>
+          </Link>
+        </div>
+      </nav>
+
+      {/* Tablet 5-Item Bottom Navigation Bar (768px-1023px ONLY — preserved 100% intact) */}
+      <nav
+        aria-label="Tablet Navigation"
+        className="hidden md:block lg:hidden fixed bottom-0 left-0 right-0 z-40 ax-frosted-surface backdrop-blur-md"
         style={{
           borderTop: '1px solid var(--color-border-subtle)',
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
@@ -771,6 +1125,104 @@ export function StorefrontShell({
           </Link>
         </div>
       </nav>
+
+      {/* Mobile Branch Quick-Selector Sheet */}
+      <Sheet
+        open={branchSheetOpen}
+        onClose={() => setBranchSheetOpen(false)}
+        side="bottom"
+        title={t('shell.branchSheetTitle')}
+        closeLabel={t('common.close')}
+      >
+        <div className="flex flex-col gap-3">
+          <div
+            className="p-3 rounded-2xl flex items-center justify-between gap-2 flex-wrap"
+            style={{
+              backgroundColor: 'var(--color-bg-muted)',
+              border: '1px solid var(--color-border-subtle)',
+            }}
+          >
+            <div className="flex items-center gap-2 text-[12px] font-semibold min-w-0">
+              <Clock className="w-4 h-4 shrink-0" style={{ color: 'var(--color-text-accent)' }} aria-hidden="true" />
+              <span className="truncate">{settings.open_hours}</span>
+            </div>
+            <Badge tone={outletBadgeTone}>{outletStatusLabel}</Badge>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            {(business?.branches ?? []).map((br) => {
+              const isSelected = activeBranchDisplay === br.name;
+              return (
+                <div
+                  key={br.number}
+                  className="p-3 rounded-2xl flex items-start justify-between gap-3"
+                  style={{
+                    backgroundColor: isSelected
+                      ? 'var(--color-accent-muted)'
+                      : 'var(--color-bg-card)',
+                    border: `1px solid ${
+                      isSelected ? 'var(--color-accent)' : 'var(--color-border-subtle)'
+                    }`,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedMobileBranch(br.name);
+                      setBranchSheetOpen(false);
+                    }}
+                    className="flex-1 min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer min-h-[44px]"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <Store className="w-4 h-4 shrink-0" style={{ color: 'var(--color-text-accent)' }} aria-hidden="true" />
+                      <span
+                        className="text-[14px] font-bold truncate"
+                        style={{ color: 'var(--color-text-primary)' }}
+                      >
+                        {br.name}
+                      </span>
+                    </div>
+                    <p
+                      className="text-[12px] m-0 mt-1 leading-snug"
+                      style={{ color: 'var(--color-text-secondary)' }}
+                    >
+                      {br.address}
+                    </p>
+                  </button>
+                  {br.mapUrl ? (
+                    <a
+                      href={br.mapUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`${t('branches.openMap')} - ${br.name}`}
+                      className="ax-mobile-tap-icon inline-flex items-center justify-center w-10 h-10 rounded-full shrink-0"
+                      style={{
+                        backgroundColor: 'var(--color-bg-surface)',
+                        color: 'var(--color-text-primary)',
+                        border: '1px solid var(--color-border-default)',
+                      }}
+                    >
+                      <ExternalLink className="w-4 h-4" aria-hidden="true" />
+                    </a>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+
+          <Button
+            variant="outline"
+            fullWidth
+            leftIcon={<MapPin className="w-4 h-4" aria-hidden="true" />}
+            onClick={() => {
+              setBranchSheetOpen(false);
+              handleBranchesNav();
+            }}
+          >
+            {t('shell.allBranches')}
+          </Button>
+        </div>
+      </Sheet>
 
       {/* Mobile Cart Bottom Sheet */}
       <Sheet

@@ -1,6 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, Eye, EyeOff, LogIn, UserPlus } from 'lucide-react';
+import {
+  AlertCircle,
+  AtSign,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Lock,
+  LogIn,
+  Mail,
+  Phone,
+  User,
+  UserPlus,
+} from 'lucide-react';
 import { StorefrontShell } from '@/components/storefront/StorefrontShell';
 import { Badge, Button, Card, Field, Input, Select, Textarea, useToast } from '@/components/ui';
 import { ApiError, apiRequest } from '@/lib/api';
@@ -81,8 +93,8 @@ export function MemberLoginPage() {
           </p>
         </div>
 
-        <Card>
-          <form onSubmit={(e) => void handleSubmit(e)} noValidate className="flex flex-col gap-3.5">
+        <Card className="rounded-3xl md:rounded-[var(--radius-container)] p-5 md:p-4">
+          <form onSubmit={(e) => void handleSubmit(e)} noValidate className="flex flex-col gap-4 md:gap-3.5">
             <Field label={t('account.identifierLabel')} required>
               {({ id }) => (
                 <Input
@@ -91,6 +103,9 @@ export function MemberLoginPage() {
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   placeholder={t('account.identifierPlaceholder')}
+                  leftAdornment={<Mail className="w-4 h-4" aria-hidden="true" />}
+                  mobileOnlyLeftAdornment
+                  className="rounded-2xl md:rounded-[var(--radius-element)] min-h-[48px] md:min-h-[40px]"
                 />
               )}
             </Field>
@@ -104,6 +119,9 @@ export function MemberLoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={t('account.passwordPlaceholder')}
+                  leftAdornment={<Lock className="w-4 h-4" aria-hidden="true" />}
+                  mobileOnlyLeftAdornment
+                  className="rounded-2xl md:rounded-[var(--radius-element)] min-h-[48px] md:min-h-[40px]"
                   rightAdornment={
                     <button
                       type="button"
@@ -113,7 +131,7 @@ export function MemberLoginPage() {
                           : t('admin.login.showPasswordAria')
                       }
                       onClick={() => setShowPwd((p) => !p)}
-                      className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] cursor-pointer"
+                      className="ax-mobile-tap-icon inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-[40px] md:min-h-[40px] cursor-pointer"
                       style={{ color: 'var(--color-text-secondary)' }}
                     >
                       {showPwd ? (
@@ -130,7 +148,7 @@ export function MemberLoginPage() {
             {error ? (
               <div
                 role="alert"
-                className="p-3 rounded-[var(--radius-element)] flex items-start gap-2 text-[13px] font-medium"
+                className="p-3 rounded-2xl md:rounded-[var(--radius-element)] flex items-start gap-2 text-[13px] font-medium"
                 style={{
                   backgroundColor: 'var(--color-error-muted)',
                   color: 'var(--color-error)',
@@ -148,6 +166,7 @@ export function MemberLoginPage() {
               fullWidth
               loading={loading}
               leftIcon={<LogIn className="w-4 h-4" aria-hidden="true" />}
+              className="rounded-full md:rounded-[var(--radius-element)] min-h-[48px] md:min-h-[42px]"
             >
               {t('account.submitLogin')}
             </Button>
@@ -289,8 +308,8 @@ export function MemberRegisterPage() {
           </p>
         </div>
 
-        <Card>
-          <form onSubmit={(e) => void handleSubmit(e)} noValidate className="flex flex-col gap-3.5">
+        <Card className="rounded-3xl md:rounded-[var(--radius-container)] p-5 md:p-4">
+          <form onSubmit={(e) => void handleSubmit(e)} noValidate className="flex flex-col gap-4 md:gap-3.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <Field label={t('account.nameLabel')} required error={fieldErrors.name}>
                 {({ id, describedBy, invalid }) => (
@@ -302,6 +321,9 @@ export function MemberRegisterPage() {
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder={t('account.namePlaceholder')}
+                    leftAdornment={<User className="w-4 h-4" aria-hidden="true" />}
+                    mobileOnlyLeftAdornment
+                    className="rounded-2xl md:rounded-[var(--radius-element)] min-h-[48px] md:min-h-[40px]"
                   />
                 )}
               </Field>
@@ -316,6 +338,9 @@ export function MemberRegisterPage() {
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder={t('account.usernamePlaceholder')}
+                    leftAdornment={<AtSign className="w-4 h-4" aria-hidden="true" />}
+                    mobileOnlyLeftAdornment
+                    className="rounded-2xl md:rounded-[var(--radius-element)] min-h-[48px] md:min-h-[40px]"
                   />
                 )}
               </Field>
@@ -333,6 +358,9 @@ export function MemberRegisterPage() {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder={t('account.emailPlaceholder')}
+                    leftAdornment={<Mail className="w-4 h-4" aria-hidden="true" />}
+                    mobileOnlyLeftAdornment
+                    className="rounded-2xl md:rounded-[var(--radius-element)] min-h-[48px] md:min-h-[40px]"
                   />
                 )}
               </Field>
@@ -349,6 +377,9 @@ export function MemberRegisterPage() {
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder={t('account.phonePlaceholder')}
+                    leftAdornment={<Phone className="w-4 h-4" aria-hidden="true" />}
+                    mobileOnlyLeftAdornment
+                    className="rounded-2xl md:rounded-[var(--radius-element)] min-h-[48px] md:min-h-[40px]"
                   />
                 )}
               </Field>
@@ -365,6 +396,9 @@ export function MemberRegisterPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={t('account.passwordPlaceholder')}
+                  leftAdornment={<Lock className="w-4 h-4" aria-hidden="true" />}
+                  mobileOnlyLeftAdornment
+                  className="rounded-2xl md:rounded-[var(--radius-element)] min-h-[48px] md:min-h-[40px]"
                   rightAdornment={
                     <button
                       type="button"
@@ -374,7 +408,7 @@ export function MemberRegisterPage() {
                           : t('admin.login.showPasswordAria')
                       }
                       onClick={() => setShowPwd((p) => !p)}
-                      className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] cursor-pointer"
+                      className="ax-mobile-tap-icon inline-flex items-center justify-center min-w-[44px] min-h-[44px] md:min-w-[40px] md:min-h-[40px] cursor-pointer"
                       style={{ color: 'var(--color-text-secondary)' }}
                     >
                       {showPwd ? (
@@ -390,7 +424,12 @@ export function MemberRegisterPage() {
 
             <Field label={t('account.branchLabel')}>
               {({ id }) => (
-                <Select id={id} value={branch} onChange={(e) => setBranch(e.target.value)}>
+                <Select
+                  id={id}
+                  value={branch}
+                  onChange={(e) => setBranch(e.target.value)}
+                  className="rounded-2xl md:rounded-[var(--radius-element)] min-h-[48px] md:min-h-[40px]"
+                >
                   <option value="">{t('cart.branchPlaceholder')}</option>
                   {branches.map((b) => (
                     <option key={b} value={b}>
@@ -409,6 +448,7 @@ export function MemberRegisterPage() {
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
                   placeholder={t('account.addressPlaceholder')}
+                  className="rounded-2xl md:rounded-[var(--radius-element)]"
                 />
               )}
             </Field>
@@ -416,7 +456,7 @@ export function MemberRegisterPage() {
             {submitError ? (
               <div
                 role="alert"
-                className="p-3 rounded-[var(--radius-element)] flex items-start gap-2 text-[13px] font-medium"
+                className="p-3 rounded-2xl md:rounded-[var(--radius-element)] flex items-start gap-2 text-[13px] font-medium"
                 style={{
                   backgroundColor: 'var(--color-error-muted)',
                   color: 'var(--color-error)',
@@ -435,6 +475,7 @@ export function MemberRegisterPage() {
               loading={loading}
               disabled={isMaintenance}
               leftIcon={<UserPlus className="w-4 h-4" aria-hidden="true" />}
+              className="rounded-full md:rounded-[var(--radius-element)] min-h-[48px] md:min-h-[42px]"
             >
               {t('account.submitRegister')}
             </Button>

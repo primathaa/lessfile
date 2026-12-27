@@ -45,7 +45,9 @@
     "shortDark": "Dark"
   },
   "nav": {
+    "home": "Home",
     "menu": "Menu",
+    "orders": "Orders",
     "branches": "Branches",
     "about": "About",
     "track": "Track",
@@ -60,6 +62,9 @@
     "brandName": "LessFille Solo",
     "subtitle": "Boneless Chicken & Burgers",
     "mobileSubtitle": "Solo Raya · Crispy Boneless",
+    "selectBranchAria": "Select outlet branch",
+    "branchSheetTitle": "Choose LessFille Branch",
+    "allBranches": "View All Solo Branches",
     "menuCategories": "Menu Categories",
     "outletInfo": "Outlet Status",
     "openNow": "Open Now",
@@ -73,6 +78,7 @@
   },
   "hero": {
     "eyebrow": "Satisfaction Guaranteed · Chicken Burger Series",
+    "mobileBadge": "Featured",
     "title": "Generous Boneless Fried Chicken & Signature Sauces",
     "subtitle": "100% boneless whole chicken cuts paired with rich house-made sauces, student-friendly value meals, and unlimited iced tea refills on Regular Packages.",
     "ctaMenu": "Browse Menu",
@@ -83,6 +89,8 @@
   "menu": {
     "sectionEyebrow": "Official Catalog",
     "sectionTitle": "Choose Your Favorites",
+    "browseCategories": "Popular Categories",
+    "seeAll": "See All",
     "searchPlaceholder": "Search menu (e.g. Brown Melt, Mentai, Nashville)",
     "searchLabel": "Search LessFille menu",
     "clearSearch": "Clear search",
@@ -93,6 +101,11 @@
     "upgradeShort": "+Combo (+Rp 4,000)",
     "upgradeHint": "Includes Iced Tea & Corn Twist",
     "addToCart": "Add",
+    "addToCartWithPrice": "Add · {price}",
+    "quickAddAria": "Add {name} to cart",
+    "openDetailAria": "View details for {name}",
+    "inStock": "In Stock",
+    "detailDescriptionFallback": "Signature Solo crispy boneless chicken served with Chicken LessFille's house-made sauce.",
     "increaseQty": "Increase quantity of {name}",
     "decreaseQty": "Decrease quantity of {name}",
     "emptySearchTitle": "No matching menu items",
@@ -317,7 +330,13 @@
     "errEmail": "Please enter a valid email address.",
     "errUsername": "Username must be 2-32 characters (letters/numbers/dots/hyphens).",
     "errPasswordLen": "Password must be at least 8 characters.",
-    "errPhone": "Invalid phone number format (9-15 digits)."
+    "errPhone": "Invalid phone number format (9-15 digits).",
+    "statOrders": "Orders",
+    "statVouchers": "Vouchers",
+    "statAddresses": "Addresses",
+    "menuEditProfile": "Edit Profile",
+    "menuMyVouchers": "My Vouchers",
+    "menuPreferences": "Theme & Language"
   },
   "addresses": {
     "title": "Saved Addresses",

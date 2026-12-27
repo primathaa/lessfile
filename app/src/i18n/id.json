@@ -45,7 +45,9 @@
     "shortDark": "Gelap"
   },
   "nav": {
+    "home": "Beranda",
     "menu": "Menu",
+    "orders": "Pesanan",
     "branches": "Cabang",
     "about": "Tentang",
     "track": "Lacak",
@@ -60,6 +62,9 @@
     "brandName": "LessFille Solo",
     "subtitle": "Ayam Boneless & Burger",
     "mobileSubtitle": "Solo Raya · Boneless Renyah",
+    "selectBranchAria": "Pilih cabang outlet",
+    "branchSheetTitle": "Pilih Cabang LessFille",
+    "allBranches": "Lihat Semua Cabang Solo",
     "menuCategories": "Kategori Menu",
     "outletInfo": "Status Outlet",
     "openNow": "Buka Sekarang",
@@ -73,6 +78,7 @@
   },
   "hero": {
     "eyebrow": "Jaminan Puas · Chicken Burger Series",
+    "mobileBadge": "Menu Unggulan",
     "title": "Ayam Boneless Porsi Besar & Saus Spesial Solo",
     "subtitle": "Daging ayam utuh tanpa tulang dengan saus kental racikan khas, paket hemat mahasiswa, dan isi ulang es teh sepuasnya untuk Paket Reguler.",
     "ctaMenu": "Pilih Menu",
@@ -83,6 +89,8 @@
   "menu": {
     "sectionEyebrow": "Katalog Resmi",
     "sectionTitle": "Pilih Menu Favoritmu",
+    "browseCategories": "Kategori Populer",
+    "seeAll": "Lihat Semua",
     "searchPlaceholder": "Cari menu (misal: Brown Melt, Mentai, Nashville)",
     "searchLabel": "Cari menu LessFille",
     "clearSearch": "Bersihkan pencarian",
@@ -93,6 +101,11 @@
     "upgradeShort": "+Paket (+Rp 4.000)",
     "upgradeHint": "Termasuk Es Teh & Corn Twist",
     "addToCart": "Tambah",
+    "addToCartWithPrice": "Tambah · {price}",
+    "quickAddAria": "Tambah {name} ke keranjang",
+    "openDetailAria": "Lihat detail {name}",
+    "inStock": "Tersedia",
+    "detailDescriptionFallback": "Ayam boneless renyah khas Solo dengan racikan saus spesial Chicken LessFille.",
     "increaseQty": "Tambah jumlah {name}",
     "decreaseQty": "Kurangi jumlah {name}",
     "emptySearchTitle": "Menu tidak ditemukan",
@@ -317,7 +330,13 @@
     "errEmail": "Masukkan format email yang valid.",
     "errUsername": "Username harus 2-32 karakter (huruf/angka/titik/strip).",
     "errPasswordLen": "Password wajib minimal 8 karakter.",
-    "errPhone": "Format nomor HP tidak valid (9-15 digit)."
+    "errPhone": "Format nomor HP tidak valid (9-15 digit).",
+    "statOrders": "Pesanan",
+    "statVouchers": "Voucher",
+    "statAddresses": "Alamat",
+    "menuEditProfile": "Edit Profil",
+    "menuMyVouchers": "Voucher Saya",
+    "menuPreferences": "Tema & Bahasa"
   },
   "addresses": {
     "title": "Alamat Tersimpan",

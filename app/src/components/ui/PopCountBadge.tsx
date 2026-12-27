@@ -10,7 +10,7 @@ export interface PopCountBadgeProps {
   children: React.ReactNode;
 }
 
-/** Badge that springs briefly whenever `count` increases (never on decrease or first mount). */
+/** Badge that springs briefly whenever `count` changes (never on first mount). */
 export function PopCountBadge({ count, className = '', style, children }: PopCountBadgeProps) {
   const controls = useAnimationControls();
   const prevCountRef = useRef(count);
@@ -18,8 +18,8 @@ export function PopCountBadge({ count, className = '', style, children }: PopCou
   useEffect(() => {
     const prev = prevCountRef.current;
     prevCountRef.current = count;
-    if (count > prev) {
-      controls.set({ scale: 1.38 });
+    if (count !== prev) {
+      controls.set({ scale: count > prev ? 1.34 : 0.86 });
       void controls.start({ scale: 1, transition: AX_SPRING_POP });
     }
   }, [count, controls]);

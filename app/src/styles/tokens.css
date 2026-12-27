@@ -114,10 +114,18 @@
   --ease-move: cubic-bezier(0.24, 1, 0.4, 1);
   --ease-exit: cubic-bezier(0.3, 0, 0.6, 0.6);
 
+  /* Mobile Native Micro-Interaction Motion Tokens */
+  --motion-fast: 150ms;
+  --motion-base: 240ms;
+  --motion-slow: 340ms;
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snappy: cubic-bezier(0.2, 0.8, 0.2, 1);
+
   /* Shell Dimensions */
   --topbar-h: 64px;
   --storefront-header-h: 56px;
   --bottom-nav-h: 56px;
+  --mobile-bottom-nav-h: 64px;
 }
 
 [data-astryx-colors='Dark'] {
@@ -185,5 +193,8 @@
     --duration-slow: 0ms;
     --duration-slow-max: 0ms;
     --duration-exit: 0ms;
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+    --motion-slow: 0ms;
   }
 }

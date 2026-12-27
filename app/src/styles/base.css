@@ -704,6 +704,154 @@ body {
   opacity: 0.9;
 }
 
+/* ============================================================================
+   Mobile-Only Native F&B UI & Micro-Interaction Motion System (< 768px ONLY)
+   Strictly scoped to @media (max-width: 767px) so Tablet & Desktop are 100% untouched.
+   ============================================================================ */
+@keyframes ax-mobile-view-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ax-stagger-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ax-nav-pop {
+  0% {
+    transform: scale(0.86);
+  }
+  60% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes ax-cart-value-pop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.1);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@media (max-width: 767px) {
+  .ax-mobile-hero-scrim {
+    background: linear-gradient(
+      180deg,
+      rgba(14, 10, 12, 0.08) 0%,
+      rgba(14, 10, 12, 0.24) 36%,
+      color-mix(in srgb, var(--color-hero-surface) 84%, var(--color-hero-tint)) 76%,
+      var(--color-hero-surface) 100%
+    );
+  }
+
+  .ax-mobile-view-enter {
+    animation: ax-mobile-view-in var(--motion-base) var(--ease-spring) backwards;
+  }
+
+  .ax-stagger-item {
+    animation: ax-stagger-in var(--motion-base) var(--ease-spring) backwards;
+    animation-delay: calc(var(--ax-stagger-i, 0) * 30ms);
+  }
+
+  .ax-nav-icon-active {
+    animation: ax-nav-pop var(--motion-base) var(--ease-spring) both;
+  }
+
+  .ax-cart-value-pop {
+    display: inline-block;
+    animation: ax-cart-value-pop var(--motion-base) var(--ease-spring) both;
+  }
+
+  .ax-mobile-tap-card {
+    transition:
+      transform var(--motion-fast) var(--ease-snappy),
+      background-color var(--motion-fast) var(--ease-snappy),
+      border-color var(--motion-fast) var(--ease-snappy);
+  }
+
+  .ax-mobile-tap-card:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .ax-mobile-tap-icon {
+    transition:
+      transform var(--motion-fast) var(--ease-snappy),
+      background-color var(--motion-fast) var(--ease-snappy),
+      color var(--motion-fast) var(--ease-snappy);
+  }
+
+  .ax-mobile-tap-icon:active:not(:disabled) {
+    transform: scale(0.9);
+  }
+
+  /* Organic spring slide-up/down & subtle backdrop blur for mobile sheets */
+  .ax-overlay-backdrop[data-state='open'] {
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+    transition: opacity var(--motion-base) var(--ease-spring);
+  }
+
+  .ax-overlay-backdrop[data-state='closing'] {
+    transition: opacity var(--motion-fast) var(--ease-snappy);
+  }
+
+  .ax-sheet-panel[data-side='bottom'][data-state='open'] {
+    transition:
+      transform var(--motion-slow) var(--ease-spring),
+      opacity var(--motion-base) var(--ease-spring);
+  }
+
+  .ax-sheet-panel[data-side='bottom'][data-state='closing'] {
+    transition:
+      transform var(--motion-base) var(--ease-snappy),
+      opacity var(--motion-fast) var(--ease-snappy);
+  }
+
+  /* Mobile Floating Cart Pill spring slide-up + scale */
+  .ax-floating-cart[data-state='entering'] {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.94);
+  }
+
+  .ax-floating-cart[data-state='open'] {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition:
+      transform var(--motion-slow) var(--ease-spring),
+      opacity var(--motion-base) var(--ease-spring);
+  }
+
+  .ax-floating-cart[data-state='closing'] {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.95);
+    pointer-events: none;
+    transition:
+      transform var(--motion-base) var(--ease-snappy),
+      opacity var(--motion-fast) var(--ease-snappy);
+  }
+}
+
 /* Reduced Motion — Astryx Standard:
    1) Mouse / trackpad: zero movement, instant final state (transform: none; transition: none;)
    2) Touch (pointer: coarse): zero movement, 200ms linear opacity cross-fade only */
@@ -723,7 +871,14 @@ body {
   .ax-toast-item,
   .ax-floating-cart,
   .ax-pressable,
-  .ax-pill-scroll-btn {
+  .ax-pill-scroll-btn,
+  .ax-mobile-view-enter,
+  .ax-stagger-item,
+  .ax-nav-icon-active,
+  .ax-cart-value-pop,
+  .ax-mobile-tap-card,
+  .ax-mobile-tap-icon {
+    animation: none;
     transform: none;
     transition: none;
   }

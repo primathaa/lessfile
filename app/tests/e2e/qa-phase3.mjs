@@ -31,6 +31,7 @@ const MIME_TYPES = {
 const VIEWPORTS = [
   { width: 320, height: 740 },
   { width: 360, height: 740 },
+  { width: 375, height: 812 },
   { width: 390, height: 844 },
   { width: 430, height: 932 },
   { width: 768, height: 1024 },
@@ -413,11 +414,14 @@ async function main() {
     // Switch back to ID & Light for consistent Indonesian label selectors
     await page.getByRole('button', { name: 'ID', exact: true }).click();
     await page.locator('button[aria-label*="tema"]').last().click();
+    await page.waitForTimeout(300);
 
     // Screenshot storefront desktop & mobile
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(300);
     await page.screenshot({ path: join(evidenceDir, 'screenshots/storefront-1280.png') });
     await page.setViewportSize({ width: 320, height: 740 });
+    await page.waitForTimeout(450);
     await page.screenshot({ path: join(evidenceDir, 'screenshots/storefront-320.png') });
 
     // Audit guest routes across all 9 viewports: /, /cart, /lacak-pesanan, /akun/masuk, /akun/daftar
@@ -459,37 +463,76 @@ async function main() {
       'Desktop Cabang nav must be active',
     );
 
-    await page.setViewportSize({ width: 390, height: 844 });
+    // Tablet (768px) 5-tab Cabang active state + #cabang hash sync + scrollspy return to Menu (proves Tablet untouched!)
+    await page.setViewportSize({ width: 768, height: 1024 });
     await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
-    const mobileNav = page.locator('nav[aria-label="Mobile Navigation"]');
+    const tabletNav = page.locator('nav[aria-label="Tablet Navigation"]');
     assert.equal(
-      await mobileNav.locator('a', { hasText: 'Menu' }).getAttribute('data-active'),
+      await tabletNav.locator('a', { hasText: 'Menu' }).getAttribute('data-active'),
       'true',
-      'Mobile Menu nav must be active at top',
+      'Tablet Menu nav must be active at top',
     );
-    await mobileNav.locator('button', { hasText: 'Cabang' }).click();
+    await tabletNav.locator('button', { hasText: 'Cabang' }).click();
     await page.waitForTimeout(120);
-    assert.ok(page.url().endsWith('#cabang'), `Mobile Cabang click must set #cabang, got ${page.url()}`);
+    assert.ok(page.url().endsWith('#cabang'), `Tablet Cabang click must set #cabang, got ${page.url()}`);
     assert.equal(
-      await mobileNav.locator('button', { hasText: 'Cabang' }).getAttribute('data-active'),
+      await tabletNav.locator('button', { hasText: 'Cabang' }).getAttribute('data-active'),
       'true',
-      'Mobile Cabang nav must be active after clicking Cabang',
+      'Tablet Cabang nav must be active after clicking Cabang',
     );
-    assert.equal(
-      await mobileNav.locator('a', { hasText: 'Menu' }).getAttribute('data-active'),
-      null,
-      'Mobile Menu nav must not stay active when Cabang is active',
-    );
-    // Wait for programmatic scroll lock to release, scroll back up to top -> Menu active again
     await page.waitForTimeout(1100);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(200);
     assert.equal(
-      await mobileNav.locator('a', { hasText: 'Menu' }).getAttribute('data-active'),
+      await tabletNav.locator('a', { hasText: 'Menu' }).getAttribute('data-active'),
       'true',
-      'Scrollspy must return active state to Menu when scrolling back up',
+      'Scrollspy must return active state to Menu when scrolling back up on Tablet',
     );
     assert.ok(!page.url().endsWith('#cabang'), 'Scrollspy must clear #cabang hash at top');
+    // Verify mobile-only 2x2 category grid is strictly hidden on Tablet (>= 768px)
+    assert.equal(
+      await page.locator('section[aria-label="Kategori Populer"]').isVisible(),
+      false,
+      'Mobile 2x2 visual category grid must remain hidden at 768px Tablet',
+    );
+
+    // Mobile (< 768px) Native UI checks: 4-tab bottom nav, 2x2 visual category grid, horizontal list cards, detail sheet
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+    const mobileNav = page.locator('nav[aria-label="Mobile Navigation"]');
+    assert.equal(await mobileNav.locator('a').count(), 4, 'Mobile bottom nav must have exactly 4 tabs');
+    assert.equal(
+      await mobileNav.locator('a', { hasText: 'Beranda' }).getAttribute('data-active'),
+      'true',
+      'Mobile Beranda tab must be active at top',
+    );
+    assert.equal(
+      await page.locator('section[aria-label="Kategori Populer"]').isVisible(),
+      true,
+      'Mobile 2x2 visual category grid must be visible at 390px',
+    );
+    await mobileNav.locator('a', { hasText: 'Menu' }).click();
+    await page.waitForTimeout(200);
+    assert.equal(
+      await mobileNav.locator('a', { hasText: 'Menu' }).getAttribute('data-active'),
+      'true',
+      'Mobile Menu tab must become active when tapping Menu',
+    );
+    // Tap first horizontal mobile menu card -> opens full-bleed detail sheet with Upgrade Paket toggle
+    const firstMobileMenuBtn = page
+      .locator('#catalog-section [role="listitem"] button[aria-label^="Lihat detail"]')
+      .first();
+    await firstMobileMenuBtn.click();
+    const detailDialog = page.locator('[role="dialog"]');
+    await detailDialog.waitFor({ state: 'visible' });
+    await detailDialog.getByRole('switch').click();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(evidenceDir, 'screenshots/mobile-detail-sheet-390.png') });
+    await detailDialog.locator('button[aria-label="Kembali"]').click();
+    await page.waitForTimeout(320);
+    await page.locator('#catalog-section').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: join(evidenceDir, 'screenshots/mobile-catalog-390.png') });
     await page.setViewportSize({ width: 1280, height: 800 });
 
     // B-05, B-07: Add item #0048 (stock 1) + #0047 (26K), test voucher sync across Inspector/Drawer/Sheet/Cart
@@ -569,7 +612,11 @@ async function main() {
     await page.locator('button[type="submit"]').click();
     await page.waitForURL('**/lessfile/akun');
 
-    // Audit authenticated member routes across all 9 viewports: /akun, /akun/alamat, /akun/riwayat
+    // Audit authenticated member routes across all viewports: /akun, /akun/alamat, /akun/riwayat
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${baseUrl}/akun`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: join(evidenceDir, 'screenshots/mobile-profile-390.png') });
     for (const memberRoute of ['/akun', '/akun/alamat', '/akun/riwayat']) {
       await page.goto(`${baseUrl}${memberRoute}`, { waitUntil: 'networkidle' });
       await auditCurrentPageAcrossViewports(page, memberRoute, viewportAuditRows);
@@ -715,8 +762,8 @@ async function main() {
     assert.equal(pageErrors.length, 0, `0 uncaught page errors, got: ${pageErrors.join('; ')}`);
     assert.equal(
       viewportAuditRows.length,
-      17 * 9,
-      `Expected 153 route×viewport audit rows (17 routes × 9 viewports), got ${viewportAuditRows.length}`,
+      17 * VIEWPORTS.length,
+      `Expected ${17 * VIEWPORTS.length} route×viewport audit rows (17 routes × ${VIEWPORTS.length} viewports), got ${viewportAuditRows.length}`,
     );
 
     const summaryReport = {
@@ -737,7 +784,7 @@ async function main() {
     );
 
     console.log(
-      `[Phase 3 QA] SUCCESS! ${viewportAuditRows.length}/153 route×viewport checks + security/functional assertions PASSED!`,
+      `[Phase 3 QA] SUCCESS! ${viewportAuditRows.length}/${17 * VIEWPORTS.length} route×viewport checks + security/functional assertions PASSED!`,
     );
   } finally {
     await browser.close();

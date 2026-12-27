@@ -78,6 +78,12 @@ describe('Astryx unified tokens, WCAG 2.2 AA contrast & reduced motion (E-01, E-
     expect(light['--ease-move']).toBe('cubic-bezier(0.24, 1, 0.4, 1)');
     expect(light['--ease-exit']).toBe('cubic-bezier(0.3, 0, 0.6, 0.6)');
 
+    expect(light['--motion-fast']).toBe('150ms');
+    expect(light['--motion-base']).toBe('240ms');
+    expect(light['--motion-slow']).toBe('340ms');
+    expect(light['--ease-spring']).toBe('cubic-bezier(0.22, 1, 0.36, 1)');
+    expect(light['--ease-snappy']).toBe('cubic-bezier(0.2, 0.8, 0.2, 1)');
+
     expect(baseCss).toContain('@media (prefers-reduced-motion: reduce)');
     expect(baseCss).toContain('@media (prefers-reduced-motion: reduce) and (pointer: coarse)');
     expect(baseCss).toContain('opacity 200ms linear');

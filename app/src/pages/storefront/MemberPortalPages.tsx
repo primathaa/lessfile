@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ChevronRight,
   Clock,
   LogOut,
   MapPin,
   Pencil,
   Plus,
+  SlidersHorizontal,
   Star,
+  Ticket,
   Trash2,
   User,
 } from 'lucide-react';
@@ -23,6 +26,7 @@ import {
   Pill,
   ResponsiveTable,
   Select,
+  Sheet,
   Skeleton,
   Textarea,
   useToast,
@@ -118,8 +122,15 @@ function useRequireMemberAuth() {
 
 export function MemberProfilePage() {
   const { t } = useI18n();
+  const navigate = useNavigate();
   const { pushToast } = useToast();
-  const { business, setMemberUserOptimistic, isMaintenance } = useStorefrontData();
+  const {
+    business,
+    announcements,
+    redeemedVoucherCodes,
+    setMemberUserOptimistic,
+    isMaintenance,
+  } = useStorefrontData();
   const { memberToken, memberUser, memberLoading } = useRequireMemberAuth();
 
   if (typeof document !== 'undefined') {
@@ -133,6 +144,52 @@ export function MemberProfilePage() {
   const [address, setAddress] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mobileEditOpen, setMobileEditOpen] = useState(false);
+  const [openNotifSignal, setOpenNotifSignal] = useState(0);
+  const [openPrefsSignal, setOpenPrefsSignal] = useState(0);
+  const [mobileLoggingOut, setMobileLoggingOut] = useState(false);
+
+  // Share the exact same SWR key & endpoint as MemberHistoryPage (zero new endpoints)
+  const ordersSummaryQuery = useSwrQuery<TransactionItem[]>(
+    memberToken ? `member:tx:${memberToken.slice(0, 12)}` : null,
+    async () => {
+      try {
+        const res = await apiRequest<{ items: TransactionItem[] }>('/transactions/my', {
+          method: 'GET',
+          token: memberToken,
+          authScope: 'member',
+        });
+        return Array.isArray(res.items) ? res.items : [];
+      } catch (err) {
+        if (err instanceof ApiError && (err.code === 401 || err.code === 403)) {
+          clearMemberSessionLocal();
+        }
+        throw err;
+      }
+    },
+    SWR_POLICIES.session,
+  );
+
+  const activeVoucherCount = useMemo(
+    () =>
+      announcements.filter(
+        (ann) =>
+          Boolean(ann.voucher_code) &&
+          !redeemedVoucherCodes.has(String(ann.voucher_code).trim().toUpperCase()),
+      ).length,
+    [announcements, redeemedVoucherCodes],
+  );
+  const savedAddressCount = memberUser?.saved_addresses?.length ?? 0;
+  const totalOrderCount = ordersSummaryQuery.data?.length ?? 0;
+
+  const memberInitials = useMemo(() => {
+    const raw = (memberUser?.name || memberUser?.username || 'LF').trim();
+    const parts = raw.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    }
+    return raw.slice(0, 2).toUpperCase();
+  }, [memberUser?.name, memberUser?.username]);
 
   useEffect(() => {
     if (!memberUser) return;
@@ -183,6 +240,7 @@ export function MemberProfilePage() {
       });
       setMemberUserOptimistic(res.user);
       pushToast(t('account.profileSaved'), 'success');
+      setMobileEditOpen(false);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t('common.networkError'));
     } finally {
@@ -190,107 +248,451 @@ export function MemberProfilePage() {
     }
   };
 
+  const handleMobileLogout = async () => {
+    setMobileLoggingOut(true);
+    await logoutMemberSession();
+    pushToast(t('account.logoutSuccess'), 'info');
+    navigate('/akun/masuk', { replace: true });
+  };
+
   if (!memberToken) return null;
 
+  const profileFormFields = (
+    <form onSubmit={(e) => void handleSave(e)} noValidate className="flex flex-col gap-3.5">
+      <p className="text-[13px] m-0" style={{ color: 'var(--color-text-secondary)' }}>
+        {t('account.profileSubtitle')}
+      </p>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <Field label={t('account.nameLabel')} required>
+          {({ id }) => (
+            <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />
+          )}
+        </Field>
+
+        <Field label={t('account.usernameLabel')} required>
+          {({ id }) => (
+            <Input id={id} value={username} onChange={(e) => setUsername(e.target.value)} />
+          )}
+        </Field>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <Field label={t('account.emailLabel')}>
+          {({ id }) => <Input id={id} value={memberUser?.email ?? ''} disabled />}
+        </Field>
+
+        <Field label={t('account.phoneLabel')}>
+          {({ id }) => (
+            <Input
+              id={id}
+              type="tel"
+              inputMode="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder={t('account.phonePlaceholder')}
+            />
+          )}
+        </Field>
+      </div>
+
+      <Field label={t('account.branchLabel')}>
+        {({ id }) => (
+          <Select id={id} value={branch} onChange={(e) => setBranch(e.target.value)}>
+            <option value="">{t('cart.branchPlaceholder')}</option>
+            {branches.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
+
+      <Field label={t('account.addressLabel')}>
+        {({ id }) => (
+          <Textarea
+            id={id}
+            rows={2}
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            placeholder={t('account.addressPlaceholder')}
+          />
+        )}
+      </Field>
+
+      {error ? (
+        <p
+          role="alert"
+          className="text-[13px] font-medium m-0"
+          style={{ color: 'var(--color-error)' }}
+        >
+          {error}
+        </p>
+      ) : null}
+
+      <div className="flex justify-end">
+        <Button
+          type="submit"
+          variant="primary"
+          loading={saving}
+          disabled={isMaintenance}
+          className="w-full md:w-auto rounded-full md:rounded-[var(--radius-element)]"
+        >
+          {t('account.saveProfileBtn')}
+        </Button>
+      </div>
+    </form>
+  );
+
   return (
-    <StorefrontShell>
+    <StorefrontShell
+      openNotifSignal={openNotifSignal}
+      openPrefsSignal={openPrefsSignal}
+    >
       <div className="max-w-2xl mx-auto flex flex-col gap-4">
-        <MemberPortalNav title={t('account.profileTitle')} />
-
-        {memberLoading && !memberUser ? (
-          <Card className="flex flex-col gap-3">
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-24 w-full" />
-          </Card>
-        ) : (
-          <Card>
-            <form onSubmit={(e) => void handleSave(e)} noValidate className="flex flex-col gap-3.5">
-              <p className="text-[13px] m-0" style={{ color: 'var(--color-text-secondary)' }}>
-                {t('account.profileSubtitle')}
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <Field label={t('account.nameLabel')} required>
-                  {({ id }) => (
-                    <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />
-                  )}
-                </Field>
-
-                <Field label={t('account.usernameLabel')} required>
-                  {({ id }) => (
-                    <Input id={id} value={username} onChange={(e) => setUsername(e.target.value)} />
-                  )}
-                </Field>
+        {/* Mobile-Only Native Profile Hub (< 768px) */}
+        <div className="md:hidden flex flex-col gap-4">
+          {memberLoading && !memberUser ? (
+            <div className="flex flex-col items-center gap-3 py-4">
+              <Skeleton className="w-20 h-20 rounded-full" />
+              <Skeleton className="h-5 w-40" />
+              <Skeleton className="h-4 w-28" />
+              <div className="grid grid-cols-3 gap-2.5 w-full mt-2">
+                <Skeleton className="h-20 rounded-2xl" />
+                <Skeleton className="h-20 rounded-2xl" />
+                <Skeleton className="h-20 rounded-2xl" />
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Centered Avatar + Member Identity */}
+              <div className="flex flex-col items-center text-center gap-1.5 pt-2">
+                <div
+                  className="w-20 h-20 rounded-full flex items-center justify-center text-[24px] font-extrabold select-none"
+                  style={{
+                    backgroundColor: 'var(--color-accent)',
+                    color: 'var(--color-on-accent)',
+                    border: '3px solid var(--color-bg-surface)',
+                    boxShadow: 'var(--shadow-medium)',
+                  }}
+                >
+                  {memberInitials}
+                </div>
+                <h2
+                  className="text-[20px] font-extrabold m-0 mt-1 leading-tight"
+                  style={{ color: 'var(--color-text-primary)' }}
+                >
+                  {memberUser?.name || t('account.profileTitle')}
+                </h2>
+                <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                  {memberUser?.username ? (
+                    <Badge tone="sunflare">@{memberUser.username}</Badge>
+                  ) : null}
+                  {memberUser?.email ? (
+                    <span
+                      className="text-[12px] truncate max-w-[240px]"
+                      style={{ color: 'var(--color-text-secondary)' }}
+                    >
+                      {memberUser.email}
+                    </span>
+                  ) : null}
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <Field label={t('account.emailLabel')}>
-                  {({ id }) => <Input id={id} value={memberUser?.email ?? ''} disabled />}
-                </Field>
+              {/* 3-Column Summary Stat Cards */}
+              <div
+                className="grid grid-cols-3 gap-2.5 p-3 rounded-3xl"
+                style={{
+                  backgroundColor: 'var(--color-bg-card)',
+                  border: '1px solid var(--color-border-subtle)',
+                  boxShadow: 'var(--shadow-low)',
+                }}
+              >
+                <Link
+                  to="/akun/riwayat"
+                  className="ax-mobile-tap-card flex flex-col items-center justify-center gap-0.5 py-2.5 px-1.5 rounded-2xl no-underline min-h-[68px]"
+                  style={{ backgroundColor: 'var(--color-bg-muted)' }}
+                >
+                  <span
+                    className="ax-tabular text-[20px] font-extrabold leading-tight"
+                    style={{ color: 'var(--color-text-primary)' }}
+                  >
+                    {totalOrderCount}
+                  </span>
+                  <span
+                    className="text-[11px] font-semibold truncate max-w-full"
+                    style={{ color: 'var(--color-text-secondary)' }}
+                  >
+                    {t('account.statOrders')}
+                  </span>
+                </Link>
 
-                <Field label={t('account.phoneLabel')}>
-                  {({ id }) => (
-                    <Input
-                      id={id}
-                      type="tel"
-                      inputMode="tel"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder={t('account.phonePlaceholder')}
-                    />
-                  )}
-                </Field>
+                <button
+                  type="button"
+                  onClick={() => setOpenNotifSignal((n) => n + 1)}
+                  className="ax-mobile-tap-card flex flex-col items-center justify-center gap-0.5 py-2.5 px-1.5 rounded-2xl border-0 cursor-pointer min-h-[68px]"
+                  style={{ backgroundColor: 'var(--color-accent-muted)' }}
+                >
+                  <span
+                    className="ax-tabular text-[20px] font-extrabold leading-tight"
+                    style={{ color: 'var(--color-text-accent)' }}
+                  >
+                    {activeVoucherCount}
+                  </span>
+                  <span
+                    className="text-[11px] font-semibold truncate max-w-full"
+                    style={{ color: 'var(--color-text-accent)' }}
+                  >
+                    {t('account.statVouchers')}
+                  </span>
+                </button>
+
+                <Link
+                  to="/akun/alamat"
+                  className="ax-mobile-tap-card flex flex-col items-center justify-center gap-0.5 py-2.5 px-1.5 rounded-2xl no-underline min-h-[68px]"
+                  style={{ backgroundColor: 'var(--color-bg-muted)' }}
+                >
+                  <span
+                    className="ax-tabular text-[20px] font-extrabold leading-tight"
+                    style={{ color: 'var(--color-text-primary)' }}
+                  >
+                    {savedAddressCount}
+                  </span>
+                  <span
+                    className="text-[11px] font-semibold truncate max-w-full"
+                    style={{ color: 'var(--color-text-secondary)' }}
+                  >
+                    {t('account.statAddresses')}
+                  </span>
+                </Link>
               </div>
 
-              <Field label={t('account.branchLabel')}>
-                {({ id }) => (
-                  <Select id={id} value={branch} onChange={(e) => setBranch(e.target.value)}>
-                    <option value="">{t('cart.branchPlaceholder')}</option>
-                    {branches.map((b) => (
-                      <option key={b} value={b}>
-                        {b}
-                      </option>
-                    ))}
-                  </Select>
-                )}
-              </Field>
-
-              <Field label={t('account.addressLabel')}>
-                {({ id }) => (
-                  <Textarea
-                    id={id}
-                    rows={2}
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                    placeholder={t('account.addressPlaceholder')}
+              {/* Grouped Native Account Menu Rows */}
+              <div
+                className="rounded-3xl overflow-hidden"
+                style={{
+                  backgroundColor: 'var(--color-bg-card)',
+                  border: '1px solid var(--color-border-subtle)',
+                  boxShadow: 'var(--shadow-low)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setMobileEditOpen(true)}
+                  className="ax-mobile-tap-card w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 bg-transparent border-0 cursor-pointer text-left"
+                  style={{
+                    color: 'var(--color-text-primary)',
+                    borderBottom: '1px solid var(--color-border-subtle)',
+                  }}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <span
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-xl shrink-0"
+                      style={{
+                        backgroundColor: 'var(--color-bg-muted)',
+                        color: 'var(--color-text-accent)',
+                      }}
+                    >
+                      <Pencil className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <span className="text-[14px] font-bold truncate">
+                      {t('account.menuEditProfile')}
+                    </span>
+                  </span>
+                  <ChevronRight
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: 'var(--color-text-secondary)' }}
+                    aria-hidden="true"
                   />
-                )}
-              </Field>
+                </button>
 
-              {error ? (
-                <p
-                  role="alert"
-                  className="text-[13px] font-medium m-0"
+                <Link
+                  to="/akun/alamat"
+                  className="ax-mobile-tap-card w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 no-underline"
+                  style={{
+                    color: 'var(--color-text-primary)',
+                    borderBottom: '1px solid var(--color-border-subtle)',
+                  }}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <span
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-xl shrink-0"
+                      style={{
+                        backgroundColor: 'var(--color-bg-muted)',
+                        color: 'var(--color-text-accent)',
+                      }}
+                    >
+                      <MapPin className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <span className="text-[14px] font-bold truncate">{t('nav.addresses')}</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className="ax-tabular text-[12px] font-semibold"
+                      style={{ color: 'var(--color-text-secondary)' }}
+                    >
+                      {savedAddressCount}
+                    </span>
+                    <ChevronRight
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: 'var(--color-text-secondary)' }}
+                      aria-hidden="true"
+                    />
+                  </span>
+                </Link>
+
+                <Link
+                  to="/akun/riwayat"
+                  className="ax-mobile-tap-card w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 no-underline"
+                  style={{
+                    color: 'var(--color-text-primary)',
+                    borderBottom: '1px solid var(--color-border-subtle)',
+                  }}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <span
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-xl shrink-0"
+                      style={{
+                        backgroundColor: 'var(--color-bg-muted)',
+                        color: 'var(--color-text-accent)',
+                      }}
+                    >
+                      <Clock className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <span className="text-[14px] font-bold truncate">{t('nav.history')}</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className="ax-tabular text-[12px] font-semibold"
+                      style={{ color: 'var(--color-text-secondary)' }}
+                    >
+                      {totalOrderCount}
+                    </span>
+                    <ChevronRight
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: 'var(--color-text-secondary)' }}
+                      aria-hidden="true"
+                    />
+                  </span>
+                </Link>
+
+                <button
+                  type="button"
+                  onClick={() => setOpenNotifSignal((n) => n + 1)}
+                  className="ax-mobile-tap-card w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 bg-transparent border-0 cursor-pointer text-left"
+                  style={{
+                    color: 'var(--color-text-primary)',
+                    borderBottom: '1px solid var(--color-border-subtle)',
+                  }}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <span
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-xl shrink-0"
+                      style={{
+                        backgroundColor: 'var(--color-accent-muted)',
+                        color: 'var(--color-text-accent)',
+                      }}
+                    >
+                      <Ticket className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <span className="text-[14px] font-bold truncate">
+                      {t('account.menuMyVouchers')}
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    {activeVoucherCount > 0 ? (
+                      <Badge tone="secondary">{activeVoucherCount}</Badge>
+                    ) : null}
+                    <ChevronRight
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: 'var(--color-text-secondary)' }}
+                      aria-hidden="true"
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setOpenPrefsSignal((n) => n + 1)}
+                  className="ax-mobile-tap-card w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 bg-transparent border-0 cursor-pointer text-left"
+                  style={{
+                    color: 'var(--color-text-primary)',
+                    borderBottom: '1px solid var(--color-border-subtle)',
+                  }}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <span
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-xl shrink-0"
+                      style={{
+                        backgroundColor: 'var(--color-bg-muted)',
+                        color: 'var(--color-text-accent)',
+                      }}
+                    >
+                      <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <span className="text-[14px] font-bold truncate">
+                      {t('account.menuPreferences')}
+                    </span>
+                  </span>
+                  <ChevronRight
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: 'var(--color-text-secondary)' }}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={mobileLoggingOut}
+                  onClick={() => void handleMobileLogout()}
+                  className="ax-mobile-tap-card w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 bg-transparent border-0 cursor-pointer text-left disabled:opacity-50"
                   style={{ color: 'var(--color-error)' }}
                 >
-                  {error}
-                </p>
-              ) : null}
-
-              <div className="flex justify-end">
-                <Button
-                  type="submit"
-                  variant="primary"
-                  loading={saving}
-                  disabled={isMaintenance}
-                >
-                  {t('account.saveProfileBtn')}
-                </Button>
+                  <span className="flex items-center gap-3 min-w-0">
+                    <span
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-xl shrink-0"
+                      style={{
+                        backgroundColor: 'var(--color-error-muted)',
+                        color: 'var(--color-error)',
+                      }}
+                    >
+                      <LogOut className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <span className="text-[14px] font-bold truncate">{t('account.logoutBtn')}</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 shrink-0 opacity-75" aria-hidden="true" />
+                </button>
               </div>
-            </form>
-          </Card>
-        )}
+            </>
+          )}
+
+          {/* Mobile Edit Profile Bottom Sheet */}
+          <Sheet
+            open={mobileEditOpen}
+            onClose={() => setMobileEditOpen(false)}
+            side="bottom"
+            title={t('account.menuEditProfile')}
+            closeLabel={t('common.close')}
+          >
+            {profileFormFields}
+          </Sheet>
+        </div>
+
+        {/* Tablet & Desktop Profile View (>= 768px — 100% preserved) */}
+        <div className="hidden md:flex flex-col gap-4">
+          <MemberPortalNav title={t('account.profileTitle')} />
+
+          {memberLoading && !memberUser ? (
+            <Card className="flex flex-col gap-3">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-24 w-full" />
+            </Card>
+          ) : (
+            <Card>{profileFormFields}</Card>
+          )}
+        </div>
       </div>
     </StorefrontShell>
   );

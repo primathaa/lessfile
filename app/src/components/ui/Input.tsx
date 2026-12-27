@@ -65,10 +65,19 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
   invalid?: boolean;
   leftAdornment?: React.ReactNode;
   rightAdornment?: React.ReactNode;
+  mobileOnlyLeftAdornment?: boolean;
 }
 
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Input(
-  { invalid = false, leftAdornment, rightAdornment, className = '', style, ...rest },
+  {
+    invalid = false,
+    leftAdornment,
+    rightAdornment,
+    mobileOnlyLeftAdornment = false,
+    className = '',
+    style,
+    ...rest
+  },
   ref,
 ) {
   if (leftAdornment || rightAdornment) {
@@ -76,7 +85,9 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Inp
       <div className="relative flex items-center w-full">
         {leftAdornment ? (
           <span
-            className="absolute left-3 flex items-center pointer-events-none"
+            className={`absolute left-3 items-center pointer-events-none ${
+              mobileOnlyLeftAdornment ? 'flex md:hidden' : 'flex'
+            }`}
             style={{ color: 'var(--color-text-secondary)' }}
           >
             {leftAdornment}
@@ -85,9 +96,9 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Inp
         <input
           ref={ref}
           aria-invalid={invalid || undefined}
-          className={`${INPUT_BASE_CLASS} ${leftAdornment ? 'pl-9' : ''} ${
-            rightAdornment ? 'pr-10' : ''
-          } ${className}`}
+          className={`${INPUT_BASE_CLASS} ${
+            leftAdornment ? (mobileOnlyLeftAdornment ? 'pl-9 md:pl-3' : 'pl-9') : ''
+          } ${rightAdornment ? 'pr-10' : ''} ${className}`}
           style={{
             backgroundColor: 'var(--color-bg-surface)',
             color: 'var(--color-text-primary)',
