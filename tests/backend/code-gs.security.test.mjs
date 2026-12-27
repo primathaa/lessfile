@@ -99,7 +99,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     assert.equal(env.callApi("/users", "POST", { name: "Hacker", email: "x@example.test" }).code, 404);
 
     // Password < 8 rejected
-    const shortPw = env.callApi("/auth/user/register", "POST", {
+    const shortPw = env.registerMemberWithOtp({
       name: "Member Satu",
       username: "member1",
       email: "m1@example.test",
@@ -107,7 +107,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     });
     assert.equal(shortPw.code, 400);
 
-    const regA = env.callApi("/auth/user/register", "POST", {
+    const regA = env.registerMemberWithOtp({
       name: "Member Satu",
       username: "member1",
       email: "m1@example.test",
@@ -116,7 +116,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     assert.equal(regA.code, 200);
     assert.ok(regA.token.startsWith("lfs_"));
 
-    const regB = env.callApi("/auth/user/register", "POST", {
+    const regB = env.registerMemberWithOtp({
       name: "Member Dua",
       username: "member2",
       email: "m2@example.test",
@@ -125,7 +125,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     assert.equal(regB.code, 200);
 
     // Duplicate email rejected with 409 without overwriting
-    const dup = env.callApi("/auth/user/register", "POST", {
+    const dup = env.registerMemberWithOtp({
       name: "Impostor",
       username: "impostor",
       email: "m1@example.test",
@@ -156,13 +156,13 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     const { env, adminToken } = setupReadyEnv();
     assert.equal(env.callApi("/transactions", "GET").code, 401);
 
-    const regA = env.callApi("/auth/user/register", "POST", {
+    const regA = env.registerMemberWithOtp({
       name: "Member A",
       username: "mema",
       email: "a@example.test",
       password: "PasswordA1",
     });
-    const regB = env.callApi("/auth/user/register", "POST", {
+    const regB = env.registerMemberWithOtp({
       name: "Member B",
       username: "memb",
       email: "b@example.test",
@@ -220,13 +220,13 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
 
   it("A-06: GET /announcements filters by server and strips target_emails & created_by", () => {
     const { env, adminToken } = setupReadyEnv();
-    const regA = env.callApi("/auth/user/register", "POST", {
+    const regA = env.registerMemberWithOtp({
       name: "Alice",
       username: "alice",
       email: "alice@example.test",
       password: "PasswordA1",
     });
-    const regB = env.callApi("/auth/user/register", "POST", {
+    const regB = env.registerMemberWithOtp({
       name: "Bob",
       username: "bob",
       email: "bob@example.test",
@@ -276,7 +276,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
 
   it("A-07: Zero password_hash leakage across all responses; /backup owner-only", () => {
     const { env, adminToken } = setupReadyEnv();
-    const reg = env.callApi("/auth/user/register", "POST", {
+    const reg = env.registerMemberWithOtp({
       name: "User LeakCheck",
       username: "leakcheck",
       email: "leak@example.test",
@@ -369,7 +369,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
 
   it("A-13, A-14, A-15: Server-authoritative checkout, code normalization, upgrade rules, vouchers, stock & idempotency", () => {
     const { env, adminToken } = setupReadyEnv();
-    const reg = env.callApi("/auth/user/register", "POST", {
+    const reg = env.registerMemberWithOtp({
       name: "Pembeli",
       username: "pembeli",
       email: "buyer@example.test",
@@ -547,7 +547,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
 
   it("Member lfs_ token rejected 401 on all admin endpoints; Staff RBAC rejected 403 on Owner-only routes", () => {
     const { env, adminToken } = setupReadyEnv();
-    const reg = env.callApi("/auth/user/register", "POST", {
+    const reg = env.registerMemberWithOtp({
       name: "Member Biasa",
       username: "memberbiasa",
       email: "memberbiasa@example.test",
@@ -611,7 +611,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
 
   it("Session TTL expiry via advanceClockMs() invalidates admin (>7d) and member (>30d) tokens while surviving 24h cache expiry", () => {
     const { env, adminToken } = setupReadyEnv();
-    const reg = env.callApi("/auth/user/register", "POST", {
+    const reg = env.registerMemberWithOtp({
       name: "TTL Member",
       username: "ttlmember",
       email: "ttl@example.test",
@@ -640,7 +640,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     const ss = env.sandbox.SpreadsheetApp.getActiveSpreadsheet();
 
     // Register two members so we can test logout & Blocked separately
-    const regLogout = env.callApi("/auth/user/register", "POST", {
+    const regLogout = env.registerMemberWithOtp({
       name: "Member Logout",
       username: "memlogout",
       email: "memlogout@example.test",
@@ -648,7 +648,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     });
     assert.equal(regLogout.code, 200);
 
-    const regBlock = env.callApi("/auth/user/register", "POST", {
+    const regBlock = env.registerMemberWithOtp({
       name: "Member Block",
       username: "memblock",
       email: "memblock@example.test",
@@ -743,7 +743,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     assert.equal(inactiveProd.code, 200);
 
     // Register active & blocked members
-    const activeMember = env.callApi("/auth/user/register", "POST", {
+    const activeMember = env.registerMemberWithOtp({
       name: "Member Aktif",
       username: "maktif",
       email: "maktif@example.test",
@@ -751,7 +751,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     });
     assert.equal(activeMember.code, 200);
 
-    const blockedMember = env.callApi("/auth/user/register", "POST", {
+    const blockedMember = env.registerMemberWithOtp({
       name: "Member Blokir",
       username: "mblokir",
       email: "mblokir@example.test",
@@ -810,7 +810,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     assert.equal(spoofBlocked.code, 403);
 
     // Public formula injection in POST /auth/user/register & POST /transactions + clean readback without literal "'"
-    const formulaReg = env.callApi("/auth/user/register", "POST", {
+    const formulaReg = env.registerMemberWithOtp({
       name: "=HYPERLINK(\"http://evil\")",
       username: "formulatest",
       email: "formula@example.test",
@@ -940,7 +940,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     const ss = env.sandbox.SpreadsheetApp.getActiveSpreadsheet();
 
     // Register first member with canonical phone
-    const reg1 = env.callApi("/auth/user/register", "POST", {
+    const reg1 = env.registerMemberWithOtp({
       name: "Member Satu",
       username: "memsatu",
       email: "memsatu@example.test",
@@ -956,7 +956,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
 
     // Duplicate registration with different prefix variants -> 409 with zero side effects
     for (const dupPhone of ["+62 812-3456-789", "000628123456789", "008123456789", "6208123456789"]) {
-      const regDup = env.callApi("/auth/user/register", "POST", {
+      const regDup = env.registerMemberWithOtp({
         name: "Member Duplikat",
         username: "memdup" + dupPhone.replace(/\D/g, "").slice(-4),
         email: "dup_" + dupPhone.replace(/\D/g, "").slice(0, 6) + "@example.test",
@@ -1002,7 +1002,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     );
     env.sandbox.writeAllRows(ss, "Users", legacyUsers);
 
-    const regVsNum = env.callApi("/auth/user/register", "POST", {
+    const regVsNum = env.registerMemberWithOtp({
       name: "Clash Numeric",
       username: "clashnum",
       email: "clashnum@example.test",
@@ -1011,7 +1011,7 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     });
     assert.equal(regVsNum.code, 409);
 
-    const regVsFmt = env.callApi("/auth/user/register", "POST", {
+    const regVsFmt = env.registerMemberWithOtp({
       name: "Clash Formatted",
       username: "clashfmt",
       email: "clashfmt@example.test",
@@ -1266,5 +1266,386 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     const latestBackupAudit = audit.items.find((row) => row.action === "BACKUP");
     assert.ok(latestBackupAudit, "Backup audit log entry must exist");
     assert.equal(latestBackupAudit.details, "Export backup 10 sheet");
+  });
+
+  it("Tahap 2 Security: session 5-per-account cap, admin eviction immunity, zombie prevention, TOKEN_SECRET 500, split-item >20, guest phone privacy", () => {
+    const { env, adminToken } = setupReadyEnv();
+    const ss = env.sandbox.SpreadsheetApp.getActiveSpreadsheet();
+
+    // 1. Register member & issue 6 additional logins -> 7 total, only 5 newest remain valid
+    const reg = env.registerMemberWithOtp({
+      name: "Multi Device",
+      username: "multidev",
+      email: "multidev@example.test",
+      phone: "081255551111",
+      password: "PasswordM1!",
+    });
+    assert.equal(reg.code, 200);
+    const tokens = [reg.token];
+    for (let i = 0; i < 6; i++) {
+      const lg = env.callApi("/auth/user/login", "POST", {
+        identifier: "multidev@example.test",
+        password: "PasswordM1!",
+      });
+      assert.equal(lg.code, 200);
+      tokens.push(lg.token);
+    }
+    // Oldest 2 tokens evicted & revoked
+    assert.equal(env.callApi("/auth/user/profile", "GET", {}, tokens[0]).code, 401);
+    assert.equal(env.callApi("/auth/user/profile", "GET", {}, tokens[1]).code, 401);
+    // Newest 5 tokens valid
+    for (let i = 2; i < tokens.length; i++) {
+      assert.equal(env.callApi("/auth/user/profile", "GET", {}, tokens[i]).code, 200);
+    }
+
+    // 2. Admin session eviction immunity when Sessions sheet exceeds MAX_SESSION_ROWS (500)
+    const nowSec = Math.floor(env.sandbox.Date.now() / 1000);
+    const currentSessions = env.sandbox.readRows(ss, "Sessions");
+    for (let i = 0; i < 505; i++) {
+      currentSessions.push({
+        jti: "flood_jti_" + i,
+        typ: "member",
+        email: "flood" + i + "@example.test",
+        role: "member",
+        pwd_ver: "",
+        iat: nowSec - i,
+        exp: nowSec + 86400,
+        revoked_at: "",
+      });
+    }
+    env.sandbox.writeAllRows(ss, "Sessions", currentSessions);
+    // Trigger one more member login -> trims total to 500, MUST preserve admin session
+    const lgTrim = env.callApi("/auth/user/login", "POST", {
+      identifier: "multidev@example.test",
+      password: "PasswordM1!",
+    });
+    assert.equal(lgTrim.code, 200);
+    env.clearCache();
+    assert.equal(env.callApi("/auth/session", "GET", {}, adminToken).code, 200, "Admin session must never be evicted by member flood");
+
+    // 3. Zombie session prevention via revoked_<jti> marker even if sheet row still exists
+    const latestMemberTok = lgTrim.token;
+    const jtiPart = latestMemberTok.slice(4).split(".")[0];
+    const rowsBeforeLogout = env.sandbox.readRows(ss, "Sessions");
+    const targetRow = rowsBeforeLogout.find((r) => r.jti === jtiPart);
+    assert.ok(targetRow);
+    const logoutRes = env.callApi("/auth/logout", "POST", {}, latestMemberTok);
+    assert.equal(logoutRes.code, 200);
+    // Simulate stale replica/race re-inserting sheet row while revoked_<jti> is cached
+    const rowsAfterLogout = env.sandbox.readRows(ss, "Sessions");
+    rowsAfterLogout.push(targetRow);
+    env.sandbox.writeAllRows(ss, "Sessions", rowsAfterLogout);
+    assert.equal(
+      env.callApi("/auth/user/profile", "GET", {}, latestMemberTok).code,
+      401,
+      "revoked_<jti> marker must prevent zombie session re-hydration"
+    );
+
+    // 4. Split Regular + Upgrade for same product exceeding MAX_ITEM_QTY (20) -> 400
+    const splitOrder = env.callApi("/transactions", "POST", {
+      items: [
+        { code: "0047", variant: "Regular", qty: 12 },
+        { code: "0047", variant: "Upgrade", qty: 9 },
+      ],
+      customer: { name: "Split Buyer", phone: "081266661111" },
+    });
+    assert.equal(splitOrder.code, 400);
+
+    // 5. Guest probing /vouchers/validate with a registered member's phone must NOT leak 409 alreadyUsed
+    const createPubVoucher = env.callApi(
+      "/announcements",
+      "POST",
+      {
+        title: "Promo Publik Privacy",
+        message: "Diskon 3000",
+        category: "promo",
+        audience: "all",
+        voucher_code: "PRIV3K",
+        discount_type: "fixed",
+        discount_value: 3000,
+        min_order: 15000,
+        max_uses: 10,
+        per_user_limit: 1,
+        active: true,
+      },
+      adminToken,
+    );
+    assert.equal(createPubVoucher.code, 200);
+    const memberOrder = env.callApi(
+      "/transactions",
+      "POST",
+      {
+        items: [{ code: "0047", variant: "Regular", qty: 1 }],
+        customer: { name: "Multi Device", phone: "081255551111" },
+        voucher_code: "PRIV3K",
+      },
+      tokens[tokens.length - 1],
+    );
+    assert.equal(memberOrder.code, 200);
+
+    const guestProbe = env.callApi("/vouchers/validate", "POST", {
+      code: "PRIV3K",
+      subtotal: 25000,
+      phone: "081255551111",
+    });
+    assert.equal(guestProbe.code, 200, "Guest sending registered member phone must not learn member voucher history");
+
+    // 6. Missing TOKEN_SECRET returns 500 (not 401) on admin & member login
+    const savedSecret = env.propsStore.get("TOKEN_SECRET");
+    env.propsStore.delete("TOKEN_SECRET");
+    const adminNoSec = env.callApi("/auth/login", "POST", {
+      email: "owner@example.test",
+      password: "OwnerPass123!",
+    });
+    assert.equal(adminNoSec.code, 500);
+    const memberNoSec = env.callApi("/auth/user/login", "POST", {
+      identifier: "multidev@example.test",
+      password: "PasswordM1!",
+    });
+    assert.equal(memberNoSec.code, 500);
+    env.propsStore.set("TOKEN_SECRET", savedSecret);
+
+    // 7. Login success rate limit (>20 successful logins within 15m -> 429)
+    let hit429 = false;
+    for (let i = 0; i < 25; i++) {
+      const r = env.callApi("/auth/login", "POST", {
+        email: "owner@example.test",
+        password: "OwnerPass123!",
+      });
+      if (r.code === 429) {
+        hit429 = true;
+        break;
+      }
+      assert.equal(r.code, 200);
+    }
+    assert.ok(hit429, "Repeated extreme successful logins must be rate-limited with 429");
+  });
+
+  it("Tahap 2 Email OTP Registration: request-otp, cooldown, 5x wrong destroy, 3/24h cap, 85 daily global cap, single-use & WELCOME5K", () => {
+    const { env } = setupReadyEnv();
+    const ss = env.sandbox.SpreadsheetApp.getActiveSpreadsheet();
+
+    const payload = {
+      name: "User OTP",
+      username: "userotp",
+      email: "userotp@example.test",
+      phone: "081277770001",
+      password: "OtpPassword1!",
+    };
+
+    // Register without OTP -> 400 (use separate email so register RL doesn't interfere with 5x wrong OTP test)
+    const noOtp = env.callApi("/auth/user/register", "POST", {
+      ...payload,
+      email: "nootp@example.test",
+      username: "nootpuser",
+      phone: "081277770099",
+    });
+    assert.equal(noOtp.code, 400);
+
+    // Request OTP -> 200, sends email, NEVER leaks OTP in HTTP response
+    const req1 = env.callApi("/auth/user/register/request-otp", "POST", payload);
+    assert.equal(req1.code, 200);
+    assert.equal(req1.sent, true);
+    assert.equal(req1.expires_in_sec, 600);
+    assert.equal(req1.cooldown_sec, 60);
+    assert.equal(req1.remaining_sends, 2);
+    assert.equal(env.sentEmails.length, 1);
+    const otp1 = env.extractOtpFromEmail(env.sentEmails[0]);
+    assert.match(otp1, /^\d{6}$/);
+    assert.ok(!JSON.stringify(req1).includes(otp1), "HTTP response must never expose OTP code");
+
+    // Immediate resend within 60s -> 429 with retry_after_sec
+    const cd = env.callApi("/auth/user/register/request-otp", "POST", payload);
+    assert.equal(cd.code, 429);
+    assert.ok(cd.meta && cd.meta.retry_after_sec > 0);
+    assert.equal(env.sentEmails.length, 1);
+
+    // 5x wrong OTP -> 1..4 return 400, 5th returns 429 & destroys OTP
+    const wrongCode = otp1 === "000000" ? "111111" : "000000";
+    for (let i = 0; i < 4; i++) {
+      const bad = env.callApi("/auth/user/register", "POST", { ...payload, otp_code: wrongCode });
+      assert.equal(bad.code, 400);
+    }
+    const fifthBad = env.callApi("/auth/user/register", "POST", { ...payload, otp_code: wrongCode });
+    assert.equal(fifthBad.code, 429);
+
+    // Advance 6 minutes (clears 5m register RL & 60s cooldown), old OTP must be gone (400)
+    env.advanceClockMs(6 * 60 * 1000);
+    const afterDestroy = env.callApi("/auth/user/register", "POST", { ...payload, otp_code: otp1 });
+    assert.equal(afterDestroy.code, 400);
+
+    // Resend #2 & #3 succeed, #4 within 24h -> 429
+    const req2 = env.callApi("/auth/user/register/request-otp", "POST", payload);
+    assert.equal(req2.code, 200);
+    assert.equal(req2.remaining_sends, 1);
+    env.advanceClockMs(65 * 1000);
+
+    const req3 = env.callApi("/auth/user/register/request-otp", "POST", payload);
+    assert.equal(req3.code, 200);
+    assert.equal(req3.remaining_sends, 0);
+    const otp3 = env.extractOtpFromEmail(env.sentEmails[env.sentEmails.length - 1]);
+    env.advanceClockMs(65 * 1000);
+
+    const req4 = env.callApi("/auth/user/register/request-otp", "POST", payload);
+    assert.equal(req4.code, 429);
+
+    // Valid OTP #3 registers user, grants WELCOME5K, sets auth_provider="email"
+    const okReg = env.callApi("/auth/user/register", "POST", { ...payload, otp_code: otp3 });
+    assert.equal(okReg.code, 200);
+    assert.equal(okReg.user.auth_provider, "email");
+    assert.ok(okReg.token.startsWith("lfs_"));
+    const anns = env.callApi("/announcements", "GET", {}, okReg.token);
+    assert.ok(anns.items.some((a) => a.voucher && a.voucher.code === "WELCOME5K"));
+
+    // Duplicate email rejected 409 BEFORE burning MailApp quota
+    const sentBeforeDup = env.sentEmails.length;
+    const dupReq = env.callApi("/auth/user/register/request-otp", "POST", payload);
+    assert.equal(dupReq.code, 409);
+    assert.equal(env.sentEmails.length, sentBeforeDup);
+
+    // Daily global limit (85) -> 503 suggesting Google Login without calling MailApp
+    const todayKey = "OTP_DAILY_" + env.sandbox.todayJakartaYmd();
+    env.propsStore.set(todayKey, "85");
+    const sentBeforeCap = env.sentEmails.length;
+    const capRes = env.callApi("/auth/user/register/request-otp", "POST", {
+      name: "Global Cap User",
+      username: "globalcap",
+      email: "globalcap@example.test",
+      password: "CapPassword1!",
+    });
+    assert.equal(capRes.code, 503);
+    assert.match(capRes.error, /Google/i);
+    assert.equal(env.sentEmails.length, sentBeforeCap);
+
+    // Verify Users sheet schema migrated to include auth_provider & google_sub
+    const usersHeaders = ss.getSheetByName("Users")._getRawGrid()[0];
+    assert.ok(usersHeaders.includes("auth_provider"));
+    assert.ok(usersHeaders.includes("google_sub"));
+  });
+
+  it("Tahap 2 Google Login: server-side tokeninfo verification, auto-create without OTP, needs_phone, linking & Blocked 403", () => {
+    const { env, adminToken } = setupReadyEnv();
+    const CLIENT_ID = "1234567890-testclient.apps.googleusercontent.com";
+
+    // Before GOOGLE_CLIENT_ID configured -> 503
+    const unconf = env.callApi("/auth/user/google", "POST", { id_token: "tok_any" });
+    assert.equal(unconf.code, 503);
+
+    env.sandbox.setupGoogleClientId(CLIENT_ID);
+
+    const nowSec = () => Math.floor(env.sandbox.Date.now() / 1000);
+    const tokenMap = new Map();
+    env.setUrlFetchHandler((url) => {
+      const m = url.match(/id_token=([^&]+)/);
+      const tok = m ? decodeURIComponent(m[1]) : "";
+      if (!tokenMap.has(tok)) {
+        return { code: 400, body: { error_description: "Invalid Value" } };
+      }
+      return { code: 200, body: tokenMap.get(tok)() };
+    });
+
+    // Wrong aud -> 401
+    tokenMap.set("bad_aud", () => ({
+      aud: "wrong-client.apps.googleusercontent.com",
+      iss: "https://accounts.google.com",
+      email: "guser@example.test",
+      email_verified: "true",
+      sub: "sub-001",
+      name: "Google User",
+      exp: String(nowSec() + 3600),
+    }));
+    assert.equal(env.callApi("/auth/user/google", "POST", { id_token: "bad_aud" }).code, 401);
+
+    // Unverified email -> 401
+    tokenMap.set("bad_ver", () => ({
+      aud: CLIENT_ID,
+      iss: "https://accounts.google.com",
+      email: "guser@example.test",
+      email_verified: "false",
+      sub: "sub-001",
+      name: "Google User",
+      exp: String(nowSec() + 3600),
+    }));
+    assert.equal(env.callApi("/auth/user/google", "POST", { id_token: "bad_ver" }).code, 401);
+
+    // Expired token -> 401
+    tokenMap.set("bad_exp", () => ({
+      aud: CLIENT_ID,
+      iss: "https://accounts.google.com",
+      email: "guser@example.test",
+      email_verified: true,
+      sub: "sub-001",
+      name: "Google User",
+      exp: String(nowSec() - 10),
+    }));
+    assert.equal(env.callApi("/auth/user/google", "POST", { id_token: "bad_exp" }).code, 401);
+
+    // Valid new Google user -> creates account without OTP, grants WELCOME5K, needs_phone=true
+    tokenMap.set("good_new", () => ({
+      aud: CLIENT_ID,
+      iss: "https://accounts.google.com",
+      email: "guser@example.test",
+      email_verified: "true",
+      sub: "sub-001",
+      name: "Google Baru",
+      exp: String(nowSec() + 3600),
+    }));
+    const gNew = env.callApi("/auth/user/google", "POST", { id_token: "good_new", branch: "Colomadu" });
+    assert.equal(gNew.code, 200);
+    assert.equal(gNew.is_new_user, true);
+    assert.equal(gNew.needs_phone, true);
+    assert.equal(gNew.user.auth_provider, "google");
+    assert.equal(gNew.user.email, "guser@example.test");
+    assert.equal(gNew.user.google_sub, undefined, "google_sub must not leak in response");
+    assert.equal(env.sentEmails.length, 0, "Google login must not consume MailApp OTP quota");
+
+    const gAnns = env.callApi("/announcements", "GET", {}, gNew.token);
+    assert.ok(gAnns.items.some((a) => a.voucher && a.voucher.code === "WELCOME5K"));
+
+    // Manual password login on Google-only account -> safely rejected 401
+    assert.equal(
+      env.callApi("/auth/user/login", "POST", { identifier: "guser@example.test", password: "" }).code,
+      401
+    );
+    assert.equal(
+      env.callApi("/auth/user/login", "POST", { identifier: "guser@example.test", password: "SomePassword1!" }).code,
+      401
+    );
+
+    // Add phone via profile, then repeat Google login -> is_new_user=false, needs_phone=false
+    const addPhone = env.callApi("/auth/user/profile", "PUT", { phone: "081288887777" }, gNew.token);
+    assert.equal(addPhone.code, 200);
+    const gAgain = env.callApi("/auth/user/google", "POST", { id_token: "good_new" });
+    assert.equal(gAgain.code, 200);
+    assert.equal(gAgain.is_new_user, false);
+    assert.equal(gAgain.needs_phone, false);
+
+    // Existing email user logs in with Google -> links account as auth_provider="both"
+    const regEmail = env.registerMemberWithOtp({
+      name: "Email Then Google",
+      username: "emailgoog",
+      email: "both@example.test",
+      password: "BothPassword1!",
+    });
+    assert.equal(regEmail.code, 200);
+    tokenMap.set("good_both", () => ({
+      aud: CLIENT_ID,
+      iss: "accounts.google.com",
+      email: "both@example.test",
+      email_verified: true,
+      sub: "sub-both",
+      name: "Email Then Google",
+      exp: String(nowSec() + 3600),
+    }));
+    const gBoth = env.callApi("/auth/user/google", "POST", { id_token: "good_both" });
+    assert.equal(gBoth.code, 200);
+    assert.equal(gBoth.is_new_user, false);
+    assert.equal(gBoth.user.auth_provider, "both");
+
+    // Blocked Google user -> 403
+    const blk = env.callApi("/users/" + gNew.user.id, "PUT", { status: "Blocked" }, adminToken);
+    assert.equal(blk.code, 200);
+    const gBlocked = env.callApi("/auth/user/google", "POST", { id_token: "good_new" });
+    assert.equal(gBlocked.code, 403);
   });
 });

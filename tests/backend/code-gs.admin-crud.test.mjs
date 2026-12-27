@@ -159,7 +159,7 @@ describe("Phase 1 Backend — Admin CRUD, Settings, Password & Migration", () =>
 
   it("Blocking a member immediately invalidates their active session", () => {
     const { env, token } = bootAdmin();
-    const reg = env.callApi("/auth/user/register", "POST", {
+    const reg = env.registerMemberWithOtp({
       name: "Member Block",
       username: "mblock",
       email: "mblock@example.test",

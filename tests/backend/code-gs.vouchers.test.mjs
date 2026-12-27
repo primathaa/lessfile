@@ -155,7 +155,7 @@ describe("Voucher Quota, Single-Use, Expiry & Redemptions Enforcement", () => {
     assert.equal(created.code, 200);
 
     // Register a member to also verify member listing filtering
-    const reg = env.callApi("/auth/user/register", "POST", {
+    const reg = env.registerMemberWithOtp({
       name: "Budi Member",
       username: "budimember",
       email: "budi@example.test",
@@ -430,7 +430,7 @@ describe("Voucher Quota, Single-Use, Expiry & Redemptions Enforcement", () => {
     }
 
     // Guest -> Member order with same phone also blocked 409!
-    const regGuestPhone = env.callApi("/auth/user/register", "POST", {
+    const regGuestPhone = env.registerMemberWithOtp({
       name: "Ex Tamu",
       username: "extamu",
       email: "extamu@example.test",
@@ -454,14 +454,14 @@ describe("Voucher Quota, Single-Use, Expiry & Redemptions Enforcement", () => {
 
     // Two distinct members can each claim their own WELCOME5K; same member cannot claim twice;
     // guest/other member trying an exhausted specific voucher gets 403 (NOT 409)
-    const regA = env.callApi("/auth/user/register", "POST", {
+    const regA = env.registerMemberWithOtp({
       name: "Member A",
       username: "membera",
       email: "membera@example.test",
       phone: "081100000001",
       password: "PasswordA1!",
     });
-    const regB = env.callApi("/auth/user/register", "POST", {
+    const regB = env.registerMemberWithOtp({
       name: "Member B",
       username: "memberb",
       email: "memberb@example.test",
@@ -535,7 +535,7 @@ describe("Voucher Quota, Single-Use, Expiry & Redemptions Enforcement", () => {
     assert.equal(wARetry.code, 200);
 
     // Guest probing CAP10K with a registered member's email via /vouchers/validate ignores member email (no history leak)
-    const regC = env.callApi("/auth/user/register", "POST", {
+    const regC = env.registerMemberWithOtp({
       name: "Member C",
       username: "memberc",
       email: "memberc@example.test",
@@ -755,7 +755,7 @@ describe("Voucher Quota, Single-Use, Expiry & Redemptions Enforcement", () => {
     env.sandbox.syncVoucherRowFromAnnouncement(ss, annB, "");
 
     // Register a 3rd account with a DIFFERENT phone
-    const regOther = env.callApi("/auth/user/register", "POST", {
+    const regOther = env.registerMemberWithOtp({
       name: "Other Member",
       username: "othermem",
       email: "othermem@example.test",
@@ -877,7 +877,7 @@ describe("Voucher Quota, Single-Use, Expiry & Redemptions Enforcement", () => {
     });
     assert.equal(guestTx.code, 200);
 
-    const regP = env.callApi("/auth/user/register", "POST", {
+    const regP = env.registerMemberWithOtp({
       name: "Member P",
       username: "memberp",
       email: "memberp@example.test",
@@ -930,7 +930,7 @@ describe("Voucher Quota, Single-Use, Expiry & Redemptions Enforcement", () => {
     // Case B: Fresh member M2 (profile phone P2) redeems using 2nd phone Q2 -> customer_key records P2, Q2, and email
     const phoneP2 = "081240001111";
     const phoneQ2 = "081240002222";
-    const regM2 = env.callApi("/auth/user/register", "POST", {
+    const regM2 = env.registerMemberWithOtp({
       name: "Member Dua",
       username: "memberdua",
       email: "memberdua@example.test",
@@ -1033,7 +1033,7 @@ describe("Voucher Quota, Single-Use, Expiry & Redemptions Enforcement", () => {
     assert.equal(pfx16.code, 429, "16th request across prefix variants of same phone must return 429");
 
     // 3. Authenticated member cannot split rate limit bucket by rotating body.phone/body.email
-    const regRl = env.callApi("/auth/user/register", "POST", {
+    const regRl = env.registerMemberWithOtp({
       name: "Member RL",
       username: "memberrl",
       email: "memberrl@example.test",

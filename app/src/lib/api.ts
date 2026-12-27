@@ -106,18 +106,27 @@ export function resetRateLimiterForTesting(): void {
 }
 
 function isAuthLoginEndpoint(endpoint: string): boolean {
-  return endpoint === '/auth/login' || endpoint === '/auth/user/login';
+  return (
+    endpoint === '/auth/login' ||
+    endpoint === '/auth/user/login' ||
+    endpoint === '/auth/user/google'
+  );
+}
+
+function isNonRetryable429Endpoint(endpoint: string): boolean {
+  return (
+    isAuthLoginEndpoint(endpoint) ||
+    endpoint === '/transactions/lookup' ||
+    endpoint === '/auth/user/register' ||
+    endpoint === '/auth/user/register/request-otp'
+  );
 }
 
 function shouldRetryError(endpoint: string, err: unknown): boolean {
   if (err instanceof ApiError) {
     if (err.code >= 500) return true;
-    // Retry transient GAS quota 429 except on explicit login/order-lookup brute-force rate limiters
-    if (
-      err.code === 429 &&
-      !isAuthLoginEndpoint(endpoint) &&
-      endpoint !== '/transactions/lookup'
-    ) {
+    // Retry transient GAS quota 429 except on explicit login/OTP/order-lookup rate limiters
+    if (err.code === 429 && !isNonRetryable429Endpoint(endpoint)) {
       return true;
     }
     return false;

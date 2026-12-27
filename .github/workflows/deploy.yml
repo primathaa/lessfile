@@ -26,6 +26,8 @@ jobs:
     env:
       # Public Apps Script Web App URL (not a secret). Override via repository variable VITE_API_URL.
       VITE_API_URL: ${{ vars.VITE_API_URL || 'https://script.google.com/macros/s/AKfycbwXthdT8Tvvrkk9nFws87WpMpIJvQpamkaGNMB_YO7CmDXW7phcUEfKxyT9Tx1hatgZ/exec' }}
+      # Optional Google OAuth 2.0 Web Client ID for Google Identity Services login.
+      VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || secrets.VITE_GOOGLE_CLIENT_ID || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

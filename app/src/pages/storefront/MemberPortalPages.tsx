@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ChevronRight,
@@ -6,6 +6,7 @@ import {
   LogOut,
   MapPin,
   Pencil,
+  Phone,
   Plus,
   SlidersHorizontal,
   Star,
@@ -122,6 +123,7 @@ function useRequireMemberAuth() {
 
 export function MemberProfilePage() {
   const { t } = useI18n();
+  const location = useLocation();
   const navigate = useNavigate();
   const { pushToast } = useToast();
   const {
@@ -148,6 +150,16 @@ export function MemberProfilePage() {
   const [openNotifSignal, setOpenNotifSignal] = useState(0);
   const [openPrefsSignal, setOpenPrefsSignal] = useState(0);
   const [mobileLoggingOut, setMobileLoggingOut] = useState(false);
+  const [phonePromptDismissed, setPhonePromptDismissed] = useState(false);
+  const phoneInputRef = useRef<HTMLInputElement | null>(null);
+
+  const navState = location.state as { needsPhone?: boolean } | null;
+  const showPhonePrompt = Boolean(
+    !phonePromptDismissed &&
+      memberUser &&
+      !String(memberUser.phone || '').trim() &&
+      (navState?.needsPhone || memberUser.auth_provider === 'google'),
+  );
 
   // Share the exact same SWR key & endpoint as MemberHistoryPage (zero new endpoints)
   const ordersSummaryQuery = useSwrQuery<TransactionItem[]>(
@@ -285,6 +297,7 @@ export function MemberProfilePage() {
         <Field label={t('account.phoneLabel')}>
           {({ id }) => (
             <Input
+              ref={phoneInputRef}
               id={id}
               type="tel"
               inputMode="tel"
@@ -399,6 +412,51 @@ export function MemberProfilePage() {
                   ) : null}
                 </div>
               </div>
+
+              {/* Dismissible Phone Prompt (e.g., after Google Login) */}
+              {showPhonePrompt ? (
+                <div
+                  className="p-3.5 rounded-3xl flex flex-col gap-2.5"
+                  style={{
+                    backgroundColor: 'var(--color-accent-muted)',
+                    border: '1px solid var(--color-accent)',
+                  }}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <Phone
+                      className="w-4 h-4 mt-0.5 shrink-0"
+                      style={{ color: 'var(--color-text-accent)' }}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[13px] font-bold m-0" style={{ color: 'var(--color-text-primary)' }}>
+                        {t('account.completePhoneTitle')}
+                      </p>
+                      <p className="text-[12px] m-0 mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+                        {t('account.completePhoneDesc')}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="subtle"
+                      size="sm"
+                      onClick={() => setPhonePromptDismissed(true)}
+                    >
+                      {t('account.completePhoneDismiss')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      onClick={() => setMobileEditOpen(true)}
+                    >
+                      {t('account.completePhoneAction')}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
 
               {/* 3-Column Summary Stat Cards */}
               <div
@@ -682,6 +740,50 @@ export function MemberProfilePage() {
         {/* Tablet & Desktop Profile View (>= 768px — 100% preserved) */}
         <div className="hidden md:flex flex-col gap-4">
           <MemberPortalNav title={t('account.profileTitle')} />
+
+          {showPhonePrompt ? (
+            <div
+              className="p-3.5 rounded-[var(--radius-container)] flex items-center justify-between gap-3 flex-wrap"
+              style={{
+                backgroundColor: 'var(--color-accent-muted)',
+                border: '1px solid var(--color-accent)',
+              }}
+            >
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <Phone
+                  className="w-4 h-4 mt-0.5 shrink-0"
+                  style={{ color: 'var(--color-text-accent)' }}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <p className="text-[13px] font-bold m-0" style={{ color: 'var(--color-text-primary)' }}>
+                    {t('account.completePhoneTitle')}
+                  </p>
+                  <p className="text-[12px] m-0 mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+                    {t('account.completePhoneDesc')}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="subtle"
+                  size="sm"
+                  onClick={() => setPhonePromptDismissed(true)}
+                >
+                  {t('account.completePhoneDismiss')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => phoneInputRef.current?.focus()}
+                >
+                  {t('account.completePhoneAction')}
+                </Button>
+              </div>
+            </div>
+          ) : null}
 
           {memberLoading && !memberUser ? (
             <Card className="flex flex-col gap-3">

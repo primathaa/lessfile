@@ -44,8 +44,11 @@ export function createGasEnv({ forceLockFail = false, throwOnRead = false } = {}
   const cacheStore = new Map();
   const propsStore = new Map();
   const consoleErrors = [];
+  const sentEmails = [];
   let lockFailFlag = forceLockFail;
   let throwOnReadFlag = throwOnRead;
+  let mailFailFlag = false;
+  let urlFetchHandler = null;
   let lockCount = 0;
   let clockOffsetMs = 0;
 
@@ -294,6 +297,47 @@ export function createGasEnv({ forceLockFail = false, throwOnRead = false } = {}
     },
   };
 
+  const MailApp = {
+    sendEmail(arg1, subject, body, opts) {
+      if (mailFailFlag) {
+        throw new Error("Simulated MailApp quota failure");
+      }
+      if (typeof arg1 === "object" && arg1 !== null) {
+        sentEmails.push({
+          to: String(arg1.to || ""),
+          subject: String(arg1.subject || ""),
+          body: String(arg1.body || ""),
+          htmlBody: String(arg1.htmlBody || ""),
+        });
+        return;
+      }
+      sentEmails.push({
+        to: String(arg1 || ""),
+        subject: String(subject || ""),
+        body: String(body || ""),
+        htmlBody: opts && opts.htmlBody ? String(opts.htmlBody) : "",
+      });
+    },
+  };
+
+  const UrlFetchApp = {
+    fetch(url, options) {
+      if (typeof urlFetchHandler === "function") {
+        const res = urlFetchHandler(String(url), options || {});
+        const status = typeof res.code === "number" ? res.code : 200;
+        const text = typeof res.body === "string" ? res.body : JSON.stringify(res.body || {});
+        return {
+          getResponseCode: () => status,
+          getContentText: () => text,
+        };
+      }
+      return {
+        getResponseCode: () => 500,
+        getContentText: () => JSON.stringify({ error: "No UrlFetchApp mock handler configured" }),
+      };
+    },
+  };
+
   const sandbox = {
     SpreadsheetApp,
     CacheService,
@@ -301,6 +345,8 @@ export function createGasEnv({ forceLockFail = false, throwOnRead = false } = {}
     PropertiesService,
     Utilities,
     ContentService,
+    MailApp,
+    UrlFetchApp,
     console: {
       log: () => {},
       warn: () => {},
@@ -330,19 +376,43 @@ export function createGasEnv({ forceLockFail = false, throwOnRead = false } = {}
     return JSON.parse(out.getContent());
   }
 
+  function extractOtpFromEmail(mail) {
+    if (!mail) return "";
+    const text = String(mail.body || "") + " " + String(mail.subject || "");
+    const m = text.match(/\b(\d{6})\b/);
+    return m ? m[1] : "";
+  }
+
+  function registerMemberWithOtp(body = {}) {
+    const req = callApi("/auth/user/register/request-otp", "POST", body);
+    if (!req.ok) return req;
+    const lastMail = sentEmails[sentEmails.length - 1];
+    const otp = extractOtpFromEmail(lastMail);
+    return callApi("/auth/user/register", "POST", { ...body, otp_code: otp });
+  }
+
   return {
     sandbox,
     callApi,
+    registerMemberWithOtp,
+    extractOtpFromEmail,
     sheets,
     rawWrittenCells,
     cacheStore,
     propsStore,
     consoleErrors,
+    sentEmails,
     setLockFail(v) {
       lockFailFlag = v;
     },
     setThrowOnRead(v) {
       throwOnReadFlag = v;
+    },
+    setMailFail(v) {
+      mailFailFlag = Boolean(v);
+    },
+    setUrlFetchHandler(fn) {
+      urlFetchHandler = typeof fn === "function" ? fn : null;
     },
     getLockCount() {
       return lockCount;

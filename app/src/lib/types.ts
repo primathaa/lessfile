@@ -80,6 +80,7 @@ export interface MemberUser {
   branch: string;
   status: UserStatus;
   last_login: string;
+  auth_provider?: string;
 }
 
 export type AdminRole = 'owner' | 'staff';

@@ -43,6 +43,8 @@ const SHEET_SCHEMAS = {
     "branch",
     "status",
     "last_login",
+    "auth_provider",
+    "google_sub",
   ],
   Announcements: [
     "id",
@@ -90,7 +92,7 @@ const SHEET_SCHEMAS = {
   AuditLog: ["id", "timestamp", "admin", "action", "target", "status", "details"],
 };
 
-const SCHEMA_VERSION = "5";
+const SCHEMA_VERSION = "6";
 const UPGRADE_PRICE_IDR = 4000;
 const PASSWORD_HASH_ITERATIONS = 2000;
 const DUMMY_PASSWORD_HASH =
@@ -104,11 +106,22 @@ const ADMIN_SESSION_TTL_SEC = 604800; // 7 hari
 const MEMBER_SESSION_TTL_SEC = 2592000; // 30 hari
 const SESSION_CACHE_TTL_SEC = 21600; // 6 jam (batas aman CacheService)
 const MAX_SESSION_ROWS = 500;
+const MAX_SESSIONS_PER_ACCOUNT = 5;
+const REVOKED_MARKER_TTL_SEC = 600; // 10 menit anti zombie session
 const LOGIN_RL_WINDOW_SEC = 900; // 15 menit
 const LOGIN_RL_MAX_FAILS = 5;
+const LOGIN_SUCCESS_RL_WINDOW_SEC = 900; // 15 menit
+const LOGIN_SUCCESS_RL_MAX = 20; // cegah spam tulis sheet Sessions
 const LOGIN_GLOBAL_RL_WINDOW_SEC = 60; // 1 menit (anti credential stuffing lintas akun)
 const LOGIN_GLOBAL_ADMIN_MAX_FAILS = 15;
 const LOGIN_GLOBAL_MEMBER_MAX_FAILS = 30;
+const GOOGLE_LOGIN_RL_WINDOW_SEC = 60; // 1 menit
+const GOOGLE_LOGIN_RL_GLOBAL_MAX = 40;
+const OTP_TTL_SEC = 600; // 10 menit
+const OTP_RESEND_COOLDOWN_SEC = 60; // 60 detik
+const OTP_MAX_SENDS_PER_EMAIL_DAY = 3; // maks 3x kirim per email per 24 jam
+const OTP_MAX_VERIFY_ATTEMPTS = 5; // maks 5x salah sebelum hangus
+const OTP_DAILY_GLOBAL_LIMIT = 85; // cadangan aman dari limit gratis MailApp 100/hari
 const LOOKUP_RL_WINDOW_SEC = 900; // 15 menit
 const LOOKUP_RL_MAX_ATTEMPTS = 10;
 const ORDER_RL_WINDOW_SEC = 60; // 1 menit
@@ -574,6 +587,7 @@ function sanitizeUser(u) {
     branch: String(u.branch || ""),
     status: String(u.status || "Aktif"),
     last_login: cellToIso(u.last_login),
+    auth_provider: String(u.auth_provider || (u.password_hash ? "email" : "")),
   };
 }
 
@@ -1145,6 +1159,21 @@ function resetAdminPassword(email, newPassword) {
 
 /* ========================== Sessions & Rate Limiting ========================== */
 
+function setupGoogleClientId(clientId) {
+  const clean = String(clientId || "").trim();
+  if (!clean || clean.length < 12) {
+    throw new Error("GOOGLE_CLIENT_ID tidak valid");
+  }
+  PropertiesService.getScriptProperties().setProperty("GOOGLE_CLIENT_ID", clean);
+  return { ok: true };
+}
+
+function getGoogleClientId() {
+  const val = PropertiesService.getScriptProperties().getProperty("GOOGLE_CLIENT_ID");
+  const clean = String(val || "").trim();
+  return clean.length >= 12 ? clean : null;
+}
+
 function getTokenSecret() {
   const secret = PropertiesService.getScriptProperties().getProperty("TOKEN_SECRET");
   return secret && secret.length >= 32 ? secret : null;
@@ -1174,47 +1203,83 @@ function issueSession(ss, typ, email, role) {
   const ttl = typ === "admin" ? ADMIN_SESSION_TTL_SEC : MEMBER_SESSION_TTL_SEC;
   const nowSec = Math.floor(Date.now() / 1000);
   const exp = nowSec + ttl;
-  const cleanEmail = String(email || "").toLowerCase();
+  const cleanTyp = String(typ || "").trim().toLowerCase();
+  const cleanEmail = String(email || "").trim().toLowerCase();
   const cleanRole = String(role || "").trim().toLowerCase();
-  const pwdVer = typ === "admin" ? getAdminPasswordVersion(cleanEmail) : "";
+  const pwdVer = cleanTyp === "admin" ? getAdminPasswordVersion(cleanEmail) : "";
   const sessData = {
-    typ: typ,
+    typ: cleanTyp,
     email: cleanEmail,
     role: cleanRole,
     iat: nowSec,
     exp: exp,
   };
-  if (typ === "admin") {
+  if (cleanTyp === "admin") {
     sessData.pwd_ver = pwdVer;
   }
 
+  const cache = CacheService.getScriptCache();
   const cacheTtl = Math.min(ttl, SESSION_CACHE_TTL_SEC);
-  CacheService.getScriptCache().put("sess_" + jti, JSON.stringify(sessData), cacheTtl);
+  cache.put("sess_" + jti, JSON.stringify(sessData), cacheTtl);
 
   if (ss) {
     const existing = readRows(ss, "Sessions");
-    const activeRows = [];
-    for (let i = 0; i < existing.length; i++) {
-      const r = existing[i];
-      const rExp = Number(r.exp) || 0;
-      const rRevoked = String(r.revoked_at || "").trim();
-      if (!r.jti || rRevoked || rExp <= nowSec) continue;
-      activeRows.push(r);
-    }
-    activeRows.unshift({
+    const newRow = {
       jti: jti,
-      typ: typ,
+      typ: cleanTyp,
       email: cleanEmail,
       role: cleanRole,
       pwd_ver: pwdVer,
       iat: nowSec,
       exp: exp,
       revoked_at: "",
-    });
-    if (activeRows.length > MAX_SESSION_ROWS) {
-      activeRows.length = MAX_SESSION_ROWS;
+    };
+
+    const activeRows = [newRow];
+    const perAccountCounts = {};
+    const newAccKey = cleanTyp + ":" + cleanEmail;
+    perAccountCounts[newAccKey] = 1;
+
+    for (let i = 0; i < existing.length; i++) {
+      const r = existing[i];
+      const rJti = String(r.jti || "").trim();
+      const rExp = Number(r.exp) || 0;
+      const rRevoked = String(r.revoked_at || "").trim();
+      if (!rJti || rRevoked || rExp <= nowSec) continue;
+      const rTyp = String(r.typ || "").trim().toLowerCase();
+      const rEmail = String(r.email || "").trim().toLowerCase();
+      const accKey = rTyp + ":" + rEmail;
+      const countForAcc = perAccountCounts[accKey] || 0;
+      if (countForAcc >= MAX_SESSIONS_PER_ACCOUNT) {
+        cache.remove("sess_" + rJti);
+        cache.put("revoked_" + rJti, "1", REVOKED_MARKER_TTL_SEC);
+        continue;
+      }
+      perAccountCounts[accKey] = countForAcc + 1;
+      activeRows.push(r);
     }
-    writeAllRows(ss, "Sessions", activeRows);
+
+    // Pertahankan seluruh sesi admin aktif terlebih dahulu agar tidak pernah tergusur sesi member
+    const adminRows = [];
+    const memberRows = [];
+    for (let i = 0; i < activeRows.length; i++) {
+      if (String(activeRows[i].typ || "").trim().toLowerCase() === "admin") {
+        adminRows.push(activeRows[i]);
+      } else {
+        memberRows.push(activeRows[i]);
+      }
+    }
+    const memberCap = Math.max(0, MAX_SESSION_ROWS - adminRows.length);
+    const trimmedMembers = memberRows.slice(0, memberCap);
+    for (let i = memberCap; i < memberRows.length; i++) {
+      const evJti = String(memberRows[i].jti || "").trim();
+      if (evJti) {
+        cache.remove("sess_" + evJti);
+        cache.put("revoked_" + evJti, "1", REVOKED_MARKER_TTL_SEC);
+      }
+    }
+    const finalRows = adminRows.concat(trimmedMembers);
+    writeAllRows(ss, "Sessions", finalRows);
   }
 
   return { token: token, expires_at: new Date(exp * 1000).toISOString(), jti: jti };
@@ -1234,8 +1299,14 @@ function verifySessionDetailed(ss, token, expectedTyp) {
   const expectedSig = hmacSha256Base64Url(jti, secret);
   if (!constantTimeEqual(sig, expectedSig)) return { session: null, blocked: false };
 
+  const cache = CacheService.getScriptCache();
+  // Anti zombie session: tolak segera bila ada marker pencabutan singkat
+  if (cache.get("revoked_" + jti)) {
+    return { session: null, blocked: false };
+  }
+
   const nowSec = Math.floor(Date.now() / 1000);
-  const cachedRaw = CacheService.getScriptCache().get("sess_" + jti);
+  const cachedRaw = cache.get("sess_" + jti);
   let sess = null;
 
   if (cachedRaw) {
@@ -1270,7 +1341,7 @@ function verifySessionDetailed(ss, token, expectedTyp) {
 
     const remainingSec = Math.floor(hitExp - nowSec);
     if (remainingSec > 0) {
-      CacheService.getScriptCache().put(
+      cache.put(
         "sess_" + jti,
         JSON.stringify(sess),
         Math.min(remainingSec, SESSION_CACHE_TTL_SEC)
@@ -1331,7 +1402,9 @@ function verifySession(ss, token, expectedTyp) {
 
 function revokeSession(ss, jti) {
   if (!jti) return;
-  CacheService.getScriptCache().remove("sess_" + jti);
+  const cache = CacheService.getScriptCache();
+  cache.remove("sess_" + jti);
+  cache.put("revoked_" + jti, "1", REVOKED_MARKER_TTL_SEC);
   if (!ss) return;
   const rows = readRows(ss, "Sessions");
   if (rows.length === 0) return;
@@ -1351,6 +1424,204 @@ function revokeSession(ss, jti) {
   }
   if (changed) {
     writeAllRows(ss, "Sessions", kept);
+  }
+}
+
+function checkLoginSuccessRateLimit(typ, email) {
+  const key =
+    "rl_login_ok_" +
+    sha256Hex(String(typ || "").trim().toLowerCase() + ":" + String(email || "").trim().toLowerCase());
+  return checkAndIncrementRateLimit(key, LOGIN_SUCCESS_RL_MAX, LOGIN_SUCCESS_RL_WINDOW_SEC);
+}
+
+function checkGoogleLoginRateLimit() {
+  return checkAndIncrementRateLimit("rl_google_global", GOOGLE_LOGIN_RL_GLOBAL_MAX, GOOGLE_LOGIN_RL_WINDOW_SEC);
+}
+
+function generateSixDigitOtp() {
+  const bytes = randomBytes(4);
+  let n = 0;
+  for (let i = 0; i < 4; i++) {
+    const b = bytes[i] < 0 ? bytes[i] + 256 : bytes[i];
+    n = (n * 256 + b) >>> 0;
+  }
+  return String(n % 1000000).padStart(6, "0");
+}
+
+function otpCacheKeyForEmail(email) {
+  return "otp_reg_" + sha256Hex(String(email || "").trim().toLowerCase());
+}
+
+function otpCooldownKeyForEmail(email) {
+  return "otp_cd_" + sha256Hex(String(email || "").trim().toLowerCase());
+}
+
+function otpEmailWindowPropKey(email) {
+  return "OTP_EM_" + sha256Hex(String(email || "").trim().toLowerCase()).slice(0, 20);
+}
+
+function otpDailyGlobalPropKey(ymd) {
+  return "OTP_DAILY_" + ymd;
+}
+
+function getOtpEmailRecentSends(email, nowSec) {
+  const raw = PropertiesService.getScriptProperties().getProperty(otpEmailWindowPropKey(email));
+  if (!raw) return [];
+  try {
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    const cutoff = nowSec - 86400;
+    return arr.filter(function (ts) {
+      return typeof ts === "number" && Number.isFinite(ts) && ts > cutoff;
+    });
+  } catch (e) {
+    return [];
+  }
+}
+
+function recordOtpEmailSend(email, existingSends, nowSec) {
+  const next = existingSends.concat([nowSec]).slice(-OTP_MAX_SENDS_PER_EMAIL_DAY);
+  PropertiesService.getScriptProperties().setProperty(otpEmailWindowPropKey(email), JSON.stringify(next));
+  return next.length;
+}
+
+function verifyRegistrationOtp(email, rawOtpCode) {
+  const otpCode = String(rawOtpCode || "").trim();
+  if (!/^\d{6}$/.test(otpCode)) {
+    return { ok: false, httpCode: 400, message: "Kode OTP wajib 6 digit angka" };
+  }
+  const secret = getTokenSecret();
+  if (!secret) {
+    return { ok: false, httpCode: 500, message: "Konfigurasi keamanan server belum lengkap" };
+  }
+  const cache = CacheService.getScriptCache();
+  const key = otpCacheKeyForEmail(email);
+  const raw = cache.get(key);
+  if (!raw) {
+    return {
+      ok: false,
+      httpCode: 400,
+      message: "Kode OTP tidak ditemukan atau sudah kedaluwarsa, silakan minta kode baru",
+    };
+  }
+  let record;
+  try {
+    record = JSON.parse(raw);
+  } catch (e) {
+    cache.remove(key);
+    return {
+      ok: false,
+      httpCode: 400,
+      message: "Kode OTP tidak ditemukan atau sudah kedaluwarsa, silakan minta kode baru",
+    };
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!record || !record.hash || Number(record.exp) <= nowSec) {
+    cache.remove(key);
+    return {
+      ok: false,
+      httpCode: 400,
+      message: "Kode OTP tidak ditemukan atau sudah kedaluwarsa, silakan minta kode baru",
+    };
+  }
+
+  const expectedHash = sha256Hex(secret + ":" + email + ":" + otpCode);
+  if (!constantTimeEqual(expectedHash, String(record.hash))) {
+    const nextAttempts = (Number(record.attempts) || 0) + 1;
+    if (nextAttempts >= OTP_MAX_VERIFY_ATTEMPTS) {
+      cache.remove(key);
+      return {
+        ok: false,
+        httpCode: 429,
+        message: "Terlalu banyak percobaan kode salah, silakan minta kode OTP baru",
+      };
+    }
+    record.attempts = nextAttempts;
+    const remSec = Math.max(10, Math.floor(Number(record.exp) - nowSec));
+    cache.put(key, JSON.stringify(record), remSec);
+    return {
+      ok: false,
+      httpCode: 400,
+      message: "Kode OTP tidak sesuai",
+      meta: { attempts_left: OTP_MAX_VERIFY_ATTEMPTS - nextAttempts },
+    };
+  }
+
+  return { ok: true, cacheKey: key };
+}
+
+function generateUniqueUsernameFromEmail(email, users) {
+  const prefix = String(email || "member").split("@")[0] || "member";
+  let base = prefix
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, "_")
+    .replace(/^[^a-z0-9]+/, "")
+    .replace(/[._-]+$/, "")
+    .slice(0, 22);
+  if (base.length < 2) {
+    base = "member";
+  }
+  const taken = {};
+  for (let i = 0; i < users.length; i++) {
+    const u = String(users[i].username || "").toLowerCase();
+    if (u) taken[u] = true;
+  }
+  if (!taken[base] && validateUsername(base)) {
+    return base;
+  }
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const suffix = String(Math.floor(1000 + (parseInt(randomHex(2), 16) % 9000)));
+    const candidate = (base.slice(0, 26) + suffix).toLowerCase();
+    if (!taken[candidate] && validateUsername(candidate)) {
+      return candidate;
+    }
+  }
+  return "member" + randomHex(4);
+}
+
+function createWelcomeAnnouncementForUser(ss, usersCount, username, email, nowIso) {
+  const anns = readRows(ss, "Announcements");
+  const expDate = Utilities.formatDate(new Date(Date.now() + 30 * 86400000), "Asia/Jakarta", "yyyy-MM-dd");
+  const welcomeAnn = {
+    id: uniqueId("ANN"),
+    title:
+      usersCount <= 10
+        ? "Selamat @" + username + "! Member Awal LessFille"
+        : "Selamat Datang @" + username + "!",
+    message:
+      "Terima kasih sudah bergabung di Chicken LessFille Solo. Pakai voucher WELCOME5K sebelum hangus untuk potongan Rp 5.000!",
+    category: "milestone",
+    audience: "specific",
+    target_emails: email,
+    voucher_code: "WELCOME5K",
+    discount_type: "fixed",
+    discount_value: 5000,
+    max_discount: 5000,
+    min_order: 15000,
+    max_uses: 1,
+    used_count: 0,
+    per_user_limit: 1,
+    expires_at: expDate,
+    terms: "Berlaku 1x untuk akun member baru.\nMinimal belanja Rp 15.000.\nTidak dapat digabung dengan promo lain.",
+    voucher_status: "Aktif",
+    active: true,
+    created_at: nowIso,
+    created_by: "system",
+  };
+  if (checkVoucherConflict(anns, welcomeAnn, null)) {
+    welcomeAnn.message = "Terima kasih sudah bergabung di Chicken LessFille Solo!";
+    welcomeAnn.voucher_code = "";
+    welcomeAnn.discount_value = 0;
+    welcomeAnn.max_discount = 0;
+    welcomeAnn.min_order = 0;
+    welcomeAnn.max_uses = 0;
+    welcomeAnn.per_user_limit = 0;
+    welcomeAnn.terms = "";
+  }
+  anns.unshift(welcomeAnn);
+  writeAllRows(ss, "Announcements", anns);
+  if (welcomeAnn.voucher_code) {
+    syncVoucherRowFromAnnouncement(ss, welcomeAnn, "");
   }
 }
 
@@ -1936,17 +2207,21 @@ function evaluateVoucherServer(ss, opts) {
   const anns = readRows(ss, "Announcements");
   const redemptions = readRows(ss, "VoucherRedemptions");
 
+  // Build O(1) index of Announcements by ID once before looping over Vouchers
+  const annsById = {};
+  for (let i = 0; i < anns.length; i++) {
+    const aId = String(anns[i].id || "").trim();
+    if (aId) annsById[aId] = anns[i];
+  }
+
   // Build candidate entries from Vouchers + any unsynced Announcements rows
   const candidates = [];
   const coveredAnnIds = {};
   for (let i = 0; i < vouchers.length; i++) {
     const v = vouchers[i];
     if (String(v.code || "").trim().toUpperCase() !== code) continue;
-    const linkedAnn = v.announcement_id
-      ? anns.find(function (a) {
-          return String(a.id || "") === String(v.announcement_id);
-        }) || null
-      : null;
+    const vAnnId = String(v.announcement_id || "").trim();
+    const linkedAnn = vAnnId ? annsById[vAnnId] || null : null;
     if (linkedAnn) coveredAnnIds[String(linkedAnn.id)] = true;
     candidates.push({ voucher: v, ann: linkedAnn });
   }
@@ -2433,7 +2708,10 @@ function doPost(e) {
       }
 
       clearLoginRateLimit(rl.key);
-      if (!getTokenSecret()) return fail(401, "Sesi berakhir atau tidak terautentikasi");
+      if (!getTokenSecret()) return fail(500, "Konfigurasi keamanan server belum lengkap");
+      if (!checkLoginSuccessRateLimit("admin", email)) {
+        return fail(429, "Terlalu banyak aktivitas login. Coba lagi nanti.");
+      }
 
       const rehashedPwd = check.needsRehash ? hashPassword(password) : null;
 
@@ -2471,6 +2749,154 @@ function doPost(e) {
       });
     }
 
+    if (endpoint === "/auth/user/register/request-otp" && method === "POST") {
+      const settings = readSettingsMap(ss);
+      if (isMaintenanceActive(settings)) {
+        return fail(503, settings.maintenance_message || DEFAULT_SETTINGS.maintenance_message);
+      }
+
+      const name = String(body.name || "").trim();
+      const username = validateUsername(body.username);
+      const email = validateEmail(body.email);
+      const password = String(body.password || "");
+      const rawPhone = String(body.phone === null || body.phone === undefined ? "" : body.phone).trim();
+      const phone = rawPhone ? normalizePhone(rawPhone) : "";
+
+      if (!name || name.length < 2 || name.length > 80) {
+        return fail(400, "Nama wajib diisi (2-80 karakter)");
+      }
+      if (!username) return fail(400, "Username wajib 2-32 karakter dan diawali huruf/angka");
+      if (!email) return fail(400, "Format email tidak valid");
+      if (rawPhone && !phone) return fail(400, "Format nomor HP tidak valid (9-15 digit)");
+      if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
+        return fail(400, "Password harus " + MIN_PASSWORD_LENGTH + "-" + MAX_PASSWORD_LENGTH + " karakter");
+      }
+      const secret = getTokenSecret();
+      if (!secret) return fail(500, "Konfigurasi keamanan server belum lengkap");
+
+      const preUsers = readRows(ss, "Users");
+      if (preUsers.some(function (u) { return String(u.email || "").toLowerCase() === email; })) {
+        return fail(409, "Email sudah terdaftar");
+      }
+      if (preUsers.some(function (u) { return String(u.username || "").toLowerCase() === username; })) {
+        return fail(409, "Username sudah digunakan");
+      }
+      if (phone && hasDuplicatePhone(preUsers, phone, -1)) {
+        return fail(409, "Nomor HP sudah terdaftar");
+      }
+
+      const nowSecPre = Math.floor(Date.now() / 1000);
+      const cache = CacheService.getScriptCache();
+      const cdRawPre = cache.get(otpCooldownKeyForEmail(email));
+      if (cdRawPre) {
+        const retryAfter = Math.max(1, Math.ceil((Number(cdRawPre) || 0) - nowSecPre));
+        if (retryAfter > 0) {
+          return fail(429, "Tunggu " + retryAfter + " detik sebelum meminta kode OTP baru", {
+            retry_after_sec: retryAfter,
+          });
+        }
+      }
+      const preEmailSends = getOtpEmailRecentSends(email, nowSecPre);
+      if (preEmailSends.length >= OTP_MAX_SENDS_PER_EMAIL_DAY) {
+        return fail(429, "Batas permintaan kode OTP (3x/24 jam) untuk email ini tercapai. Silakan masuk dengan Google atau coba lagi besok.");
+      }
+
+      return withLock(function () {
+        const users = readRows(ss, "Users");
+        if (users.some(function (u) { return String(u.email || "").toLowerCase() === email; })) {
+          return fail(409, "Email sudah terdaftar");
+        }
+        if (users.some(function (u) { return String(u.username || "").toLowerCase() === username; })) {
+          return fail(409, "Username sudah digunakan");
+        }
+        if (phone && hasDuplicatePhone(users, phone, -1)) {
+          return fail(409, "Nomor HP sudah terdaftar");
+        }
+
+        const nowSec = Math.floor(Date.now() / 1000);
+        const cdRaw = cache.get(otpCooldownKeyForEmail(email));
+        if (cdRaw) {
+          const retryAfter = Math.max(1, Math.ceil((Number(cdRaw) || 0) - nowSec));
+          if (retryAfter > 0) {
+            return fail(429, "Tunggu " + retryAfter + " detik sebelum meminta kode OTP baru", {
+              retry_after_sec: retryAfter,
+            });
+          }
+        }
+
+        const recentSends = getOtpEmailRecentSends(email, nowSec);
+        if (recentSends.length >= OTP_MAX_SENDS_PER_EMAIL_DAY) {
+          return fail(429, "Batas permintaan kode OTP (3x/24 jam) untuk email ini tercapai. Silakan masuk dengan Google atau coba lagi besok.");
+        }
+
+        const props = PropertiesService.getScriptProperties();
+        const dailyKey = otpDailyGlobalPropKey(todayJakartaYmd());
+        const dailyCount = Number(props.getProperty(dailyKey) || "0") || 0;
+        if (dailyCount >= OTP_DAILY_GLOBAL_LIMIT) {
+          return fail(
+            503,
+            "Kuota pengiriman email verifikasi hari ini sudah penuh. Silakan gunakan tombol Masuk dengan Google untuk mendaftar langsung."
+          );
+        }
+
+        const otp = generateSixDigitOtp();
+        const otpKey = otpCacheKeyForEmail(email);
+        const otpRecord = {
+          hash: sha256Hex(secret + ":" + email + ":" + otp),
+          attempts: 0,
+          exp: nowSec + OTP_TTL_SEC,
+        };
+        cache.put(otpKey, JSON.stringify(otpRecord), OTP_TTL_SEC);
+
+        const safeName = name.replace(/[<>&"]/g, "");
+        const textBody =
+          "Halo " +
+          name +
+          ",\n\nKode verifikasi (OTP) pendaftaran akun Chicken LessFille Solo Anda adalah:\n\n" +
+          otp +
+          "\n\nKode ini berlaku selama 10 menit. Jangan bagikan kode ini kepada siapa pun termasuk pihak yang mengaku dari LessFille.\n\nSalam,\nChicken LessFille Solo";
+        const htmlBody =
+          '<div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:12px;">' +
+          '<h2 style="margin:0 0 12px;color:#111112;">Verifikasi Email LessFille Solo</h2>' +
+          '<p style="margin:0 0 16px;color:#374151;">Halo <strong>' +
+          safeName +
+          "</strong>, gunakan kode 6 digit berikut untuk menyelesaikan pendaftaran akun Anda:</p>" +
+          '<div style="font-size:32px;font-weight:800;letter-spacing:8px;text-align:center;padding:16px;background:#fef3c7;color:#111112;border-radius:10px;margin:0 0 16px;">' +
+          otp +
+          "</div>" +
+          '<p style="margin:0 0 8px;color:#4b5563;font-size:13px;">Kode berlaku selama <strong>10 menit</strong>.</p>' +
+          '<p style="margin:0;color:#991b1b;font-size:12px;">Jangan bagikan kode ini kepada siapa pun demi keamanan akun Anda.</p>' +
+          "</div>";
+
+        try {
+          MailApp.sendEmail({
+            to: email,
+            subject: "Kode Verifikasi Chicken LessFille Solo: " + otp,
+            body: textBody,
+            htmlBody: htmlBody,
+          });
+        } catch (mailErr) {
+          cache.remove(otpKey);
+          logInternalError("request-otp:MailApp", mailErr);
+          return fail(
+            503,
+            "Gagal mengirim kode verifikasi ke email. Silakan coba lagi atau gunakan Masuk dengan Google."
+          );
+        }
+
+        props.setProperty(dailyKey, String(dailyCount + 1));
+        const usedTodayForEmail = recordOtpEmailSend(email, recentSends, nowSec);
+        cache.put(otpCooldownKeyForEmail(email), String(nowSec + OTP_RESEND_COOLDOWN_SEC), OTP_RESEND_COOLDOWN_SEC);
+
+        return ok({
+          sent: true,
+          expires_in_sec: OTP_TTL_SEC,
+          cooldown_sec: OTP_RESEND_COOLDOWN_SEC,
+          remaining_sends: Math.max(0, OTP_MAX_SENDS_PER_EMAIL_DAY - usedTodayForEmail),
+        });
+      });
+    }
+
     if (endpoint === "/auth/user/register" && method === "POST") {
       const settings = readSettingsMap(ss);
       if (isMaintenanceActive(settings)) {
@@ -2485,6 +2911,7 @@ function doPost(e) {
       const phone = rawPhone ? normalizePhone(rawPhone) : "";
       const address = String(body.address || "").trim().slice(0, 300);
       const branch = String(body.branch || "").trim().slice(0, 80);
+      const otpCode = String(body.otp_code || "").trim();
 
       if (!name || name.length < 2 || name.length > 80) {
         return fail(400, "Nama wajib diisi (2-80 karakter)");
@@ -2495,10 +2922,14 @@ function doPost(e) {
       if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
         return fail(400, "Password harus " + MIN_PASSWORD_LENGTH + "-" + MAX_PASSWORD_LENGTH + " karakter");
       }
-      if (!getTokenSecret()) return fail(500, "Terjadi kesalahan pada server");
+      if (!getTokenSecret()) return fail(500, "Konfigurasi keamanan server belum lengkap");
 
       if (!checkRegisterRateLimit(email, phone)) {
         return fail(429, "Terlalu banyak percobaan registrasi. Coba lagi nanti.");
+      }
+
+      if (!/^\d{6}$/.test(otpCode)) {
+        return fail(400, "Kode OTP wajib 6 digit angka");
       }
 
       const preUsers = readRows(ss, "Users");
@@ -2512,8 +2943,6 @@ function doPost(e) {
         return fail(409, "Nomor HP sudah terdaftar");
       }
 
-      const pwdHash = hashPassword(password);
-
       return withLock(function () {
         const users = readRows(ss, "Users");
         if (users.some(function (u) { return String(u.email || "").toLowerCase() === email; })) {
@@ -2526,6 +2955,15 @@ function doPost(e) {
           return fail(409, "Nomor HP sudah terdaftar");
         }
 
+        const otpCheck = verifyRegistrationOtp(email, otpCode);
+        if (!otpCheck.ok) {
+          return fail(otpCheck.httpCode || 400, otpCheck.message, otpCheck.meta);
+        }
+
+        // Single-use OTP: hapus segera setelah cocok
+        CacheService.getScriptCache().remove(otpCheck.cacheKey);
+
+        const pwdHash = hashPassword(password);
         const nowIso = new Date().toISOString();
         const savedAddrs = address
           ? [
@@ -2552,53 +2990,13 @@ function doPost(e) {
           branch: branch,
           status: "Aktif",
           last_login: nowIso,
+          auth_provider: "email",
+          google_sub: "",
         };
         users.unshift(user);
         writeAllRows(ss, "Users", users);
 
-        const anns = readRows(ss, "Announcements");
-        const expDate = Utilities.formatDate(new Date(Date.now() + 30 * 86400000), "Asia/Jakarta", "yyyy-MM-dd");
-        const welcomeAnn = {
-          id: uniqueId("ANN"),
-          title:
-            users.length <= 10
-              ? "Selamat @" + username + "! Member Awal LessFille"
-              : "Selamat Datang @" + username + "!",
-          message:
-            "Terima kasih sudah bergabung di Chicken LessFille Solo. Pakai voucher WELCOME5K sebelum hangus untuk potongan Rp 5.000!",
-          category: "milestone",
-          audience: "specific",
-          target_emails: email,
-          voucher_code: "WELCOME5K",
-          discount_type: "fixed",
-          discount_value: 5000,
-          max_discount: 5000,
-          min_order: 15000,
-          max_uses: 1,
-          used_count: 0,
-          per_user_limit: 1,
-          expires_at: expDate,
-          terms: "Berlaku 1x untuk akun member baru.\nMinimal belanja Rp 15.000.\nTidak dapat digabung dengan promo lain.",
-          voucher_status: "Aktif",
-          active: true,
-          created_at: nowIso,
-          created_by: "system",
-        };
-        if (checkVoucherConflict(anns, welcomeAnn, null)) {
-          welcomeAnn.message = "Terima kasih sudah bergabung di Chicken LessFille Solo!";
-          welcomeAnn.voucher_code = "";
-          welcomeAnn.discount_value = 0;
-          welcomeAnn.max_discount = 0;
-          welcomeAnn.min_order = 0;
-          welcomeAnn.max_uses = 0;
-          welcomeAnn.per_user_limit = 0;
-          welcomeAnn.terms = "";
-        }
-        anns.unshift(welcomeAnn);
-        writeAllRows(ss, "Announcements", anns);
-        if (welcomeAnn.voucher_code) {
-          syncVoucherRowFromAnnouncement(ss, welcomeAnn, "");
-        }
+        createWelcomeAnnouncementForUser(ss, users.length, username, email, nowIso);
         appendAudit(ss, email, "CREATE", "Users:" + user.id, "SUCCESS", "Registrasi member");
 
         const sess = issueSession(ss, "member", email, "member");
@@ -2606,6 +3004,148 @@ function doPost(e) {
           token: sess.token,
           user: sanitizeUser(user),
           expires_at: sess.expires_at,
+        });
+      });
+    }
+
+    if (endpoint === "/auth/user/google" && method === "POST") {
+      const idToken = String(body.id_token || "").trim();
+      const branch = String(body.branch || "").trim().slice(0, 80);
+      if (!idToken || idToken.length > 4096) {
+        return fail(400, "Token Google tidak valid");
+      }
+      const googleClientId = getGoogleClientId();
+      if (!googleClientId) {
+        return fail(503, "Login dengan Google belum dikonfigurasi");
+      }
+      if (!getTokenSecret()) {
+        return fail(500, "Konfigurasi keamanan server belum lengkap");
+      }
+      if (!checkGoogleLoginRateLimit()) {
+        return fail(429, "Terlalu banyak permintaan login Google. Coba lagi nanti.");
+      }
+
+      let resp;
+      try {
+        resp = UrlFetchApp.fetch(
+          "https://oauth2.googleapis.com/tokeninfo?id_token=" + encodeURIComponent(idToken),
+          { muteHttpExceptions: true }
+        );
+      } catch (fetchErr) {
+        logInternalError("google-login:UrlFetchApp", fetchErr);
+        return fail(503, "Gagal memverifikasi akun Google. Coba lagi nanti.");
+      }
+
+      const httpCode = resp && typeof resp.getResponseCode === "function" ? resp.getResponseCode() : 0;
+      if (httpCode !== 200) {
+        return fail(401, "Token Google tidak valid atau sudah kedaluwarsa");
+      }
+
+      let tokenInfo;
+      try {
+        tokenInfo = JSON.parse(resp.getContentText() || "{}");
+      } catch (parseErr) {
+        return fail(401, "Token Google tidak valid atau sudah kedaluwarsa");
+      }
+
+      const aud = String(tokenInfo.aud || "").trim();
+      const iss = String(tokenInfo.iss || "").trim();
+      const emailVerified =
+        tokenInfo.email_verified === true ||
+        String(tokenInfo.email_verified || "").trim().toLowerCase() === "true";
+      const tokenExp = Number(tokenInfo.exp) || 0;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const validEmail = validateEmail(tokenInfo.email);
+      const googleSub = String(tokenInfo.sub || "").trim();
+
+      if (
+        aud !== googleClientId ||
+        (iss !== "https://accounts.google.com" && iss !== "accounts.google.com") ||
+        !emailVerified ||
+        tokenExp <= nowSec ||
+        !validEmail ||
+        !googleSub
+      ) {
+        return fail(401, "Token Google tidak valid atau sudah kedaluwarsa");
+      }
+
+      if (!checkLoginSuccessRateLimit("member", validEmail)) {
+        return fail(429, "Terlalu banyak aktivitas login. Coba lagi nanti.");
+      }
+
+      const googleNameRaw = String(tokenInfo.name || "").trim();
+      const fallbackName = validEmail.split("@")[0] || "Member LessFille";
+      const displayName = (googleNameRaw.length >= 2 ? googleNameRaw : fallbackName).slice(0, 80);
+
+      return withLock(function () {
+        const users = readRows(ss, "Users");
+        const nowIso = new Date().toISOString();
+
+        let idx = users.findIndex(function (u) {
+          return googleSub && String(u.google_sub || "").trim() === googleSub;
+        });
+        if (idx < 0) {
+          idx = users.findIndex(function (u) {
+            return String(u.email || "").toLowerCase() === validEmail;
+          });
+        }
+
+        if (idx >= 0) {
+          if (String(users[idx].status || "") === "Blocked") {
+            return fail(403, "Akun diblokir");
+          }
+          users[idx].last_login = nowIso;
+          if (!String(users[idx].google_sub || "").trim()) {
+            users[idx].google_sub = googleSub;
+          }
+          users[idx].auth_provider = users[idx].password_hash ? "both" : "google";
+          writeAllRows(ss, "Users", users);
+
+          const sess = issueSession(ss, "member", users[idx].email, "member");
+          appendAudit(ss, users[idx].email, "LOGIN", "Users:" + users[idx].id, "SUCCESS", "Login member via Google");
+          return ok({
+            token: sess.token,
+            user: sanitizeUser(users[idx]),
+            expires_at: sess.expires_at,
+            is_new_user: false,
+            needs_phone: !String(users[idx].phone || "").trim(),
+          });
+        }
+
+        const settings = readSettingsMap(ss);
+        if (isMaintenanceActive(settings)) {
+          return fail(503, settings.maintenance_message || DEFAULT_SETTINGS.maintenance_message);
+        }
+
+        const username = generateUniqueUsernameFromEmail(validEmail, users);
+        const user = {
+          id: uniqueId("USR"),
+          name: displayName,
+          email: validEmail,
+          username: username,
+          password_hash: "",
+          phone: "",
+          address: "",
+          saved_addresses: "[]",
+          branch: branch,
+          status: "Aktif",
+          last_login: nowIso,
+          auth_provider: "google",
+          google_sub: googleSub,
+        };
+        users.unshift(user);
+        writeAllRows(ss, "Users", users);
+
+        createWelcomeAnnouncementForUser(ss, users.length, username, validEmail, nowIso);
+        appendAudit(ss, validEmail, "CREATE", "Users:" + user.id, "SUCCESS", "Registrasi member via Google");
+
+        const sess = issueSession(ss, "member", validEmail, "member");
+        return ok({
+          token: sess.token,
+          user: sanitizeUser(user),
+          expires_at: sess.expires_at,
+          is_new_user: true,
+          needs_phone: true,
         });
       });
     }
@@ -2652,7 +3192,10 @@ function doPost(e) {
 
       clearLoginRateLimit(rlIdent.key);
       clearLoginRateLimit(rlUser.key);
-      if (!getTokenSecret()) return fail(401, "Sesi berakhir atau tidak terautentikasi");
+      if (!getTokenSecret()) return fail(500, "Konfigurasi keamanan server belum lengkap");
+      if (!checkLoginSuccessRateLimit("member", String(users[idx].email || "").toLowerCase())) {
+        return fail(429, "Terlalu banyak aktivitas login. Coba lagi nanti.");
+      }
 
       const rehashedPwd = check.needsRehash ? hashPassword(password) : null;
 
@@ -2847,17 +3390,23 @@ function doPost(e) {
         return fail(429, "Terlalu banyak percobaan validasi voucher. Coba lagi nanti.");
       }
 
-      const voucherPhones = collectVoucherPhones(memberSess, custPhone);
+      let voucherPhones = collectVoucherPhones(memberSess, custPhone);
 
       return withLock(function () {
-        if (!memberSess && custEmail) {
+        if (!memberSess && (custEmail || custPhone)) {
           const users = readRows(ss, "Users");
-          const isRegisteredMember = users.some(function (u) {
-            return String(u.email || "").toLowerCase() === custEmail;
-          });
-          if (isRegisteredMember) {
-            // Abaikan email member terdaftar pada permintaan tamu agar riwayat voucher member tidak bocor
-            custEmail = "";
+          if (custEmail) {
+            const isRegisteredEmail = users.some(function (u) {
+              return String(u.email || "").toLowerCase() === custEmail;
+            });
+            if (isRegisteredEmail) {
+              // Abaikan email member terdaftar pada permintaan tamu agar riwayat voucher member tidak bocor
+              custEmail = "";
+            }
+          }
+          if (custPhone && hasDuplicatePhone(users, custPhone, -1)) {
+            // Abaikan nomor HP member terdaftar pada permintaan tamu agar status alreadyUsed member tidak bocor
+            voucherPhones = [];
           }
         }
         const res = evaluateVoucherServer(ss, {
@@ -2900,6 +3449,7 @@ function doPost(e) {
       }
 
       const parsedItems = [];
+      const aggregatedQtyByCode = {};
       let totalOrderQty = 0;
       let exceededItemQty = false;
       for (let i = 0; i < rawItems.length; i++) {
@@ -2910,7 +3460,8 @@ function doPost(e) {
         if (qty === null || qty < 1) {
           return fail(400, "Jumlah item harus bilangan bulat minimal 1");
         }
-        if (qty > MAX_ITEM_QTY) {
+        aggregatedQtyByCode[code] = (aggregatedQtyByCode[code] || 0) + qty;
+        if (aggregatedQtyByCode[code] > MAX_ITEM_QTY) {
           exceededItemQty = true;
         }
         totalOrderQty += qty;
@@ -3682,6 +4233,8 @@ function doPost(e) {
           branch: branch,
           status: "Aktif",
           last_login: "",
+          auth_provider: "email",
+          google_sub: "",
         };
         rows.unshift(user);
         writeAllRows(ss, "Users", rows);

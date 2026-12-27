@@ -629,13 +629,18 @@ async function main() {
     assert.equal(await page.evaluate(() => window.__waOpens), 1, '[B-06] Checkout opens WA');
 
     console.log('[Phase 3 QA] 3. Auditing Member Portal Routes across 9 Viewports + Personal Voucher Isolation...');
-    // Register Member A & Member B via UI/API -> verify Member A welcome voucher not exposed to Member B (B-12)
+    // Register Member A via 2-step OTP UI -> verify OTP step + personal voucher isolation (B-12)
     await page.goto(`${baseUrl}/akun/daftar`, { waitUntil: 'networkidle' });
     await page.locator('input[autocomplete="name"]').fill('Member Satu');
     await page.locator('input[autocomplete="username"]').fill('membersatu');
     await page.locator('input[autocomplete="email"]').fill('satu@qa.local');
     await page.locator('input[autocomplete="tel"]').fill('081322223333');
     await page.locator('input[autocomplete="new-password"]').fill('MemberPass1!');
+    await page.locator('button[type="submit"]').click();
+    await page.locator('input[autocomplete="one-time-code"]').waitFor({ state: 'visible' });
+    const qaOtp = gas.extractOtpFromEmail(gas.sentEmails[gas.sentEmails.length - 1]);
+    assert.match(qaOtp, /^\d{6}$/, '[Tahap 2] OTP email sent and contains 6-digit code');
+    await page.locator('input[autocomplete="one-time-code"]').fill(qaOtp);
     await page.locator('button[type="submit"]').click();
     await page.waitForURL('**/lessfile/akun');
 
