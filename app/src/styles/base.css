@@ -918,6 +918,37 @@ body {
   }
 }
 
+/* Google Identity Services (GIS) mount & iframe transparency fix for Dark Mode */
+.ax-gis-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  height: 44px;
+}
+
+.ax-gis-mount {
+  color-scheme: light;
+  background: transparent;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+.ax-gis-mount iframe {
+  color-scheme: light;
+  background: transparent;
+  display: block;
+  margin: 0 auto;
+}
+
 /* Reduced Motion — Astryx Standard:
    1) Mouse / trackpad: zero movement, instant final state (transform: none; transition: none;)
    2) Touch (pointer: coarse): zero movement, 200ms linear opacity cross-fade only */
