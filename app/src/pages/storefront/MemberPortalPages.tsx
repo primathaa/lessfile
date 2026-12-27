@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ArrowLeft,
   ChevronRight,
   Clock,
   LogOut,
@@ -46,7 +47,7 @@ import { useStorefrontData } from '@/lib/storefront-data';
 import { SWR_POLICIES, useSwrQuery } from '@/lib/swr';
 import type { MemberUser, SavedAddress, TransactionItem, TransactionStatus } from '@/lib/types';
 
-function MemberPortalNav({ title }: { title: string }) {
+function MemberPortalNav({ title, mobileBackTo }: { title: string; mobileBackTo?: string }) {
   const { t } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
@@ -68,27 +69,42 @@ function MemberPortalNav({ title }: { title: string }) {
   ];
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-1.5 md:gap-3">
+      {mobileBackTo ? (
+        <div className="md:hidden">
+          <Link
+            to={mobileBackTo}
+            className="ax-mobile-tap-icon inline-flex items-center gap-1.5 min-h-[40px] -ml-1 px-1 text-[13px] font-semibold no-underline"
+            style={{ color: 'var(--color-text-secondary)' }}
+          >
+            <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>{t('account.backToAccount')}</span>
+          </Link>
+        </div>
+      ) : null}
+
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <div className="flex items-center gap-2 mb-1">
+          <div className="hidden md:flex items-center gap-2 mb-1">
             <Badge tone="accent">{t('account.portalBadge')}</Badge>
             {memberUser?.username ? <Badge tone="sunflare">@{memberUser.username}</Badge> : null}
           </div>
-          <h1 className="text-[24px] sm:text-[29px] font-extrabold m-0 leading-tight">{title}</h1>
+          <h1 className="text-[22px] md:text-[29px] font-extrabold m-0 leading-tight">{title}</h1>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          loading={loggingOut}
-          leftIcon={<LogOut className="w-4 h-4" aria-hidden="true" />}
-          onClick={() => void handleLogout()}
-        >
-          {t('account.logoutBtn')}
-        </Button>
+        <div className="hidden md:block shrink-0">
+          <Button
+            variant="outline"
+            size="sm"
+            loading={loggingOut}
+            leftIcon={<LogOut className="w-4 h-4" aria-hidden="true" />}
+            onClick={() => void handleLogout()}
+          >
+            {t('account.logoutBtn')}
+          </Button>
+        </div>
       </div>
 
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      <div className="hidden md:flex items-center gap-2 overflow-x-auto ax-no-scrollbar pb-1">
         {tabs.map((tb) => {
           const active = location.pathname === tb.to;
           const IconComp = tb.icon;
@@ -919,8 +935,8 @@ export function MemberAddressesPage() {
 
   return (
     <StorefrontShell>
-      <div className="max-w-2xl mx-auto flex flex-col gap-4">
-        <MemberPortalNav title={t('addresses.title')} />
+      <div className="w-full min-w-0 max-w-2xl mx-auto flex flex-col gap-3.5 md:gap-4">
+        <MemberPortalNav title={t('addresses.title')} mobileBackTo="/akun" />
 
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <p className="text-[13px] m-0" style={{ color: 'var(--color-text-secondary)' }}>
@@ -1120,8 +1136,16 @@ function statusTone(status: TransactionStatus): 'warning' | 'success' | 'danger'
 
 export function MemberHistoryPage() {
   const { t, locale } = useI18n();
+  const navigate = useNavigate();
   const { memberToken } = useRequireMemberAuth();
   const [statusFilter, setStatusFilter] = useState<'ALL' | TransactionStatus>('ALL');
+  const filterStripRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (filterStripRef.current) {
+      filterStripRef.current.scrollLeft = 0;
+    }
+  }, []);
 
   if (typeof document !== 'undefined') {
     document.title = t('meta.historyTitle');
@@ -1205,14 +1229,19 @@ export function MemberHistoryPage() {
 
   return (
     <StorefrontShell>
-      <div className="max-w-4xl mx-auto flex flex-col gap-4">
+      <div className="w-full min-w-0 max-w-4xl mx-auto flex flex-col gap-3 md:gap-4">
         <MemberPortalNav title={t('history.title')} />
 
         <p className="text-[13px] m-0" style={{ color: 'var(--color-text-secondary)' }}>
           {t('history.subtitle')}
         </p>
 
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <div
+          ref={filterStripRef}
+          role="group"
+          aria-label={t('history.title')}
+          className="flex flex-nowrap items-center justify-start gap-2 -mx-3 px-3 sm:-mx-5 sm:px-5 md:mx-0 md:px-0 overflow-x-auto ax-no-scrollbar scroll-px-3 sm:scroll-px-5 md:scroll-px-0 pb-1"
+        >
           <Pill active={statusFilter === 'ALL'} count={orders.length} onClick={() => setStatusFilter('ALL')}>
             {t('history.filterAll')}
           </Pill>
@@ -1254,6 +1283,8 @@ export function MemberHistoryPage() {
             icon={<Clock className="w-5 h-5" aria-hidden="true" />}
             title={t('history.emptyTitle')}
             description={t('history.emptyDesc')}
+            actionLabel={t('history.browseMenu')}
+            onAction={() => navigate('/')}
           />
         ) : (
           <ResponsiveTable

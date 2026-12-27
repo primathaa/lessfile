@@ -356,7 +356,8 @@
     "completePhoneTitle": "Add Your WhatsApp Number",
     "completePhoneDesc": "Add your phone number for faster one-tap checkout and order tracking.",
     "completePhoneAction": "Add Now",
-    "completePhoneDismiss": "Later"
+    "completePhoneDismiss": "Later",
+    "backToAccount": "Back to Account"
   },
   "addresses": {
     "title": "Saved Addresses",
@@ -391,6 +392,7 @@
     "filterBatal": "Cancelled",
     "emptyTitle": "No order history yet",
     "emptyDesc": "Orders placed while signed in to your member account will appear here automatically.",
+    "browseMenu": "Browse Menu",
     "colId": "Order ID",
     "colDate": "Date",
     "colItems": "Order Details",

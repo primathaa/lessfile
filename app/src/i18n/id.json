@@ -356,7 +356,8 @@
     "completePhoneTitle": "Lengkapi Nomor WhatsApp Anda",
     "completePhoneDesc": "Tambahkan nomor HP/WA agar pengisian checkout dan pelacakan pesanan makin praktis.",
     "completePhoneAction": "Isi Sekarang",
-    "completePhoneDismiss": "Nanti"
+    "completePhoneDismiss": "Nanti",
+    "backToAccount": "Kembali ke Akun"
   },
   "addresses": {
     "title": "Alamat Tersimpan",
@@ -391,6 +392,7 @@
     "filterBatal": "Dibatalkan",
     "emptyTitle": "Belum ada riwayat pesanan",
     "emptyDesc": "Pesanan yang Anda buat saat masuk akun member akan tercatat otomatis di sini.",
+    "browseMenu": "Lihat Menu",
     "colId": "ID Pesanan",
     "colDate": "Waktu",
     "colItems": "Rincian Pesanan",
