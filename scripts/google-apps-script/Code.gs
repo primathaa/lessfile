@@ -29,6 +29,16 @@ const SHEET_SCHEMAS = {
     "voucher_code",
     "items_json",
     "stock_restored",
+    "order_status",
+    "confirm_deadline",
+    "confirm_extended_count",
+    "confirmed_at",
+    "confirmed_by",
+    "cooking_at",
+    "ready_at",
+    "completed_at",
+    "cancelled_at",
+    "cancel_reason",
   ],
   Schedules: ["id", "date", "shift", "start_time", "end_time", "duration_hours", "staff", "branch", "active"],
   Users: [
@@ -87,12 +97,35 @@ const SHEET_SCHEMAS = {
     "updated_at",
   ],
   VoucherRedemptions: ["id", "voucher_code", "announcement_id", "order_id", "customer_key", "redeemed_at"],
-  Sessions: ["jti", "typ", "email", "role", "pwd_ver", "iat", "exp", "revoked_at"],
+  OutletOps: [
+    "outlet_id",
+    "open_time",
+    "close_time",
+    "session_open_until",
+    "opened_at",
+    "opened_by",
+    "is_holiday",
+    "holiday_reason",
+    "holiday_date",
+    "updated_at",
+    "updated_by",
+  ],
+  CashierPins: [
+    "pin_id",
+    "outlet_id",
+    "staff_name",
+    "pin_hash",
+    "pin_salt",
+    "is_active",
+    "created_at",
+    "updated_at",
+  ],
+  Sessions: ["jti", "typ", "email", "role", "pwd_ver", "iat", "exp", "revoked_at", "outlet_id", "staff_name", "pin_id"],
   Settings: ["key", "value"],
   AuditLog: ["id", "timestamp", "admin", "action", "target", "status", "details"],
 };
 
-const SCHEMA_VERSION = "6";
+const SCHEMA_VERSION = "7";
 const UPGRADE_PRICE_IDR = 4000;
 const PASSWORD_HASH_ITERATIONS = 2000;
 const DUMMY_PASSWORD_HASH =
@@ -104,10 +137,45 @@ const MAX_PASSWORD_LENGTH = 128;
 const MAX_PAYLOAD_LENGTH = 512000; // 512 KB
 const ADMIN_SESSION_TTL_SEC = 604800; // 7 hari
 const MEMBER_SESSION_TTL_SEC = 2592000; // 30 hari
+const CASHIER_SESSION_TTL_SEC = 57600; // 16 jam (aman untuk shift lintas tengah malam)
 const SESSION_CACHE_TTL_SEC = 21600; // 6 jam (batas aman CacheService)
 const MAX_SESSION_ROWS = 500;
 const MAX_SESSIONS_PER_ACCOUNT = 5;
 const REVOKED_MARKER_TTL_SEC = 600; // 10 menit anti zombie session
+const CASHIER_LOGIN_RL_WINDOW_SEC = 900; // 15 menit
+const CASHIER_LOGIN_RL_MAX_FAILS = 5;
+const PUBLIC_OUTLETS_CACHE_TTL_SEC = 20; // 20 detik cache status outlet publik
+const OUTLET_VERSION_TTL_SEC = 21600; // 6 jam cache versi polling cabang
+const ORDER_CONFIRM_TIMEOUT_SEC = 300; // 5 menit batas konfirmasi kasir
+const ORDER_EXTEND_DURATION_SEC = 180; // +3 menit perpanjangan pelanggan
+const ORDER_EXTEND_GRACE_SEC = 60; // 60 detik masa tenggang pasca-expired
+const ORDER_EXTEND_MAX_COUNT = 1;
+const DEFAULT_OUTLETS = [
+  {
+    outlet_id: "colomadu",
+    name: "LessFille 1 – Colomadu",
+    open_time: "10:00",
+    close_time: "22:00",
+  },
+  {
+    outlet_id: "kartasura",
+    name: "LessFille 2 – Kartasura",
+    open_time: "10:00",
+    close_time: "22:00",
+  },
+  {
+    outlet_id: "baturan",
+    name: "LessFille 3 – Baturan",
+    open_time: "10:00",
+    close_time: "22:00",
+  },
+];
+const VALID_ORDER_TRANSITIONS = {
+  pending_confirmation: ["confirmed", "cancelled"],
+  confirmed: ["cooking", "cancelled"],
+  cooking: ["ready", "cancelled"],
+  ready: ["completed"],
+};
 const LOGIN_RL_WINDOW_SEC = 900; // 15 menit
 const LOGIN_RL_MAX_FAILS = 5;
 const LOGIN_SUCCESS_RL_WINDOW_SEC = 900; // 15 menit
@@ -809,7 +877,28 @@ function parseItemsJson(raw) {
   }
 }
 
+function deriveOrderLifecycleStatus(tx) {
+  const explicit = String(tx.order_status || "").trim().toLowerCase();
+  if (
+    explicit === "pending_confirmation" ||
+    explicit === "confirmed" ||
+    explicit === "cooking" ||
+    explicit === "ready" ||
+    explicit === "completed" ||
+    explicit === "cancelled" ||
+    explicit === "expired"
+  ) {
+    return explicit;
+  }
+  const legacy = String(tx.status || "Proses").trim();
+  if (legacy === "Selesai") return "completed";
+  if (legacy === "Batal") return "cancelled";
+  if (tx.confirm_deadline && !tx.confirmed_at) return "pending_confirmation";
+  return "confirmed";
+}
+
 function formatTransactionOut(tx) {
+  const orderStatus = deriveOrderLifecycleStatus(tx);
   return {
     id: String(tx.id || ""),
     timestamp: cellToIso(tx.timestamp),
@@ -827,6 +916,16 @@ function formatTransactionOut(tx) {
     status: String(tx.status || "Proses"),
     branch: String(tx.branch || ""),
     stock_restored: toBool(tx.stock_restored, false) ? "true" : "",
+    order_status: orderStatus,
+    confirm_deadline: cellToIso(tx.confirm_deadline),
+    confirm_extended_count: Math.max(0, Number(tx.confirm_extended_count) || 0),
+    confirmed_at: cellToIso(tx.confirmed_at),
+    confirmed_by: String(tx.confirmed_by || ""),
+    cooking_at: cellToIso(tx.cooking_at),
+    ready_at: cellToIso(tx.ready_at),
+    completed_at: cellToIso(tx.completed_at),
+    cancelled_at: cellToIso(tx.cancelled_at),
+    cancel_reason: String(tx.cancel_reason || ""),
   };
 }
 
@@ -1045,8 +1144,53 @@ function migrateSchemas() {
   });
   // Idempotent backfill: ensure existing Announcements with voucher_code exist in Vouchers tab
   backfillVouchersFromAnnouncements(ss);
+  // Idempotent seed: ensure default branches exist in OutletOps without overwriting existing rows
+  seedDefaultOutletOps(ss);
   PropertiesService.getScriptProperties().setProperty("SCHEMA_VERSION", SCHEMA_VERSION);
   return { ok: true, schema_version: SCHEMA_VERSION };
+}
+
+function setupInitialCashierPin(outletId, staffName, pin) {
+  setupSecrets();
+  migrateSchemas();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const resolvedOutlet = resolveOutletId(outletId, readRows(ss, "OutletOps"));
+  if (!resolvedOutlet) {
+    throw new Error("outlet_id tidak valid. Gunakan salah satu: colomadu, kartasura, baturan");
+  }
+  const cleanStaff = String(staffName || "").trim().slice(0, 80);
+  if (cleanStaff.length < 2) {
+    throw new Error("Nama staf kasir minimal 2 karakter");
+  }
+  const cleanPin = String(pin || "").trim();
+  if (!/^\d{4,6}$/.test(cleanPin)) {
+    throw new Error("PIN kasir wajib 4-6 digit angka");
+  }
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) throw new Error("Gagal memperoleh lock");
+  try {
+    const rows = readRows(ss, "CashierPins");
+    const nowIso = new Date().toISOString();
+    const salt = randomHex(16);
+    const pinHash = hashCashierPin(cleanPin, salt, resolvedOutlet);
+    const pinRow = {
+      pin_id: uniqueId("PIN"),
+      outlet_id: resolvedOutlet,
+      staff_name: cleanStaff,
+      pin_hash: pinHash,
+      pin_salt: salt,
+      is_active: true,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    rows.unshift(pinRow);
+    writeAllRows(ss, "CashierPins", rows);
+    appendAudit(ss, "editor", "CREATE", "CashierPins:" + pinRow.pin_id, "SUCCESS", resolvedOutlet + " / " + cleanStaff);
+    return { ok: true, pin: sanitizeCashierPin(pinRow) };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function setupInitialAdmin(email, password, name) {
@@ -1194,19 +1338,29 @@ function bumpAdminPasswordVersion(email) {
   return nextVer;
 }
 
-function issueSession(ss, typ, email, role) {
+function issueSession(ss, typ, email, role, extra) {
   const secret = getTokenSecret();
   if (!secret) throw new Error("TOKEN_SECRET belum dikonfigurasi");
   const jti = randomBase64Url(16);
   const sig = hmacSha256Base64Url(jti, secret);
   const token = "lfs_" + jti + "." + sig;
-  const ttl = typ === "admin" ? ADMIN_SESSION_TTL_SEC : MEMBER_SESSION_TTL_SEC;
+  const cleanTyp = String(typ || "").trim().toLowerCase();
+  const ttl =
+    cleanTyp === "admin"
+      ? ADMIN_SESSION_TTL_SEC
+      : cleanTyp === "cashier"
+        ? CASHIER_SESSION_TTL_SEC
+        : MEMBER_SESSION_TTL_SEC;
   const nowSec = Math.floor(Date.now() / 1000);
   const exp = nowSec + ttl;
-  const cleanTyp = String(typ || "").trim().toLowerCase();
   const cleanEmail = String(email || "").trim().toLowerCase();
   const cleanRole = String(role || "").trim().toLowerCase();
   const pwdVer = cleanTyp === "admin" ? getAdminPasswordVersion(cleanEmail) : "";
+  const extraObj = extra && typeof extra === "object" ? extra : {};
+  const outletId = String(extraObj.outlet_id || "").trim().toLowerCase();
+  const staffName = String(extraObj.staff_name || "").trim().slice(0, 80);
+  const pinId = String(extraObj.pin_id || "").trim();
+
   const sessData = {
     typ: cleanTyp,
     email: cleanEmail,
@@ -1216,6 +1370,11 @@ function issueSession(ss, typ, email, role) {
   };
   if (cleanTyp === "admin") {
     sessData.pwd_ver = pwdVer;
+  }
+  if (cleanTyp === "cashier") {
+    sessData.outlet_id = outletId;
+    sessData.staff_name = staffName;
+    sessData.pin_id = pinId;
   }
 
   const cache = CacheService.getScriptCache();
@@ -1233,11 +1392,14 @@ function issueSession(ss, typ, email, role) {
       iat: nowSec,
       exp: exp,
       revoked_at: "",
+      outlet_id: outletId,
+      staff_name: staffName,
+      pin_id: pinId,
     };
 
     const activeRows = [newRow];
     const perAccountCounts = {};
-    const newAccKey = cleanTyp + ":" + cleanEmail;
+    const newAccKey = cleanTyp + ":" + (cleanTyp === "cashier" ? pinId || outletId : cleanEmail);
     perAccountCounts[newAccKey] = 1;
 
     for (let i = 0; i < existing.length; i++) {
@@ -1248,7 +1410,9 @@ function issueSession(ss, typ, email, role) {
       if (!rJti || rRevoked || rExp <= nowSec) continue;
       const rTyp = String(r.typ || "").trim().toLowerCase();
       const rEmail = String(r.email || "").trim().toLowerCase();
-      const accKey = rTyp + ":" + rEmail;
+      const rPinId = String(r.pin_id || "").trim();
+      const rOutletId = String(r.outlet_id || "").trim().toLowerCase();
+      const accKey = rTyp + ":" + (rTyp === "cashier" ? rPinId || rOutletId : rEmail);
       const countForAcc = perAccountCounts[accKey] || 0;
       if (countForAcc >= MAX_SESSIONS_PER_ACCOUNT) {
         cache.remove("sess_" + rJti);
@@ -1259,17 +1423,18 @@ function issueSession(ss, typ, email, role) {
       activeRows.push(r);
     }
 
-    // Pertahankan seluruh sesi admin aktif terlebih dahulu agar tidak pernah tergusur sesi member
-    const adminRows = [];
+    // Pertahankan seluruh sesi admin & kasir aktif terlebih dahulu agar tidak pernah tergusur sesi member
+    const privilegedRows = [];
     const memberRows = [];
     for (let i = 0; i < activeRows.length; i++) {
-      if (String(activeRows[i].typ || "").trim().toLowerCase() === "admin") {
-        adminRows.push(activeRows[i]);
+      const rowTyp = String(activeRows[i].typ || "").trim().toLowerCase();
+      if (rowTyp === "admin" || rowTyp === "cashier") {
+        privilegedRows.push(activeRows[i]);
       } else {
         memberRows.push(activeRows[i]);
       }
     }
-    const memberCap = Math.max(0, MAX_SESSION_ROWS - adminRows.length);
+    const memberCap = Math.max(0, MAX_SESSION_ROWS - privilegedRows.length);
     const trimmedMembers = memberRows.slice(0, memberCap);
     for (let i = memberCap; i < memberRows.length; i++) {
       const evJti = String(memberRows[i].jti || "").trim();
@@ -1278,7 +1443,7 @@ function issueSession(ss, typ, email, role) {
         cache.put("revoked_" + evJti, "1", REVOKED_MARKER_TTL_SEC);
       }
     }
-    const finalRows = adminRows.concat(trimmedMembers);
+    const finalRows = privilegedRows.concat(trimmedMembers);
     writeAllRows(ss, "Sessions", finalRows);
   }
 
@@ -1308,6 +1473,7 @@ function verifySessionDetailed(ss, token, expectedTyp) {
   const nowSec = Math.floor(Date.now() / 1000);
   const cachedRaw = cache.get("sess_" + jti);
   let sess = null;
+  let fromSheetFallback = false;
 
   if (cachedRaw) {
     try {
@@ -1319,6 +1485,7 @@ function verifySessionDetailed(ss, token, expectedTyp) {
 
   // Fallback ke tab Sessions di Google Sheets saat CacheService miss (> 6 jam / eviction)
   if (!sess && ss) {
+    fromSheetFallback = true;
     const rows = readRows(ss, "Sessions");
     const hit = rows.find(function (r) {
       return String(r.jti || "").trim() === jti;
@@ -1338,6 +1505,11 @@ function verifySessionDetailed(ss, token, expectedTyp) {
     if (sess.typ === "admin") {
       sess.pwd_ver = String(hit.pwd_ver || "0");
     }
+    if (sess.typ === "cashier") {
+      sess.outlet_id = String(hit.outlet_id || "").trim().toLowerCase();
+      sess.staff_name = String(hit.staff_name || "").trim();
+      sess.pin_id = String(hit.pin_id || "").trim();
+    }
 
     const remainingSec = Math.floor(hitExp - nowSec);
     if (remainingSec > 0) {
@@ -1351,6 +1523,38 @@ function verifySessionDetailed(ss, token, expectedTyp) {
 
   if (!sess || !sess.exp || Number(sess.exp) <= nowSec) return { session: null, blocked: false };
   if (expectedTyp && sess.typ !== expectedTyp) return { session: null, blocked: false };
+
+  if (sess.typ === "cashier") {
+    const pinId = String(sess.pin_id || "").trim();
+    if (pinId && cache.get("revoked_pin_" + pinId)) {
+      return { session: null, blocked: false };
+    }
+    // Saat fallback dari sheet (cache miss > 6 jam), pastikan PIN kasir masih aktif
+    if (fromSheetFallback && pinId && ss) {
+      const pins = readRows(ss, "CashierPins");
+      const pinRow = pins.find(function (p) {
+        return String(p.pin_id || "").trim() === pinId;
+      });
+      if (!pinRow || !toBool(pinRow.is_active, false)) {
+        cache.remove("sess_" + jti);
+        cache.put("revoked_" + jti, "1", REVOKED_MARKER_TTL_SEC);
+        return { session: null, blocked: false };
+      }
+    }
+    return {
+      blocked: false,
+      session: {
+        typ: "cashier",
+        jti: jti,
+        role: "cashier",
+        outlet_id: String(sess.outlet_id || "").trim().toLowerCase(),
+        staff_name: String(sess.staff_name || "").trim(),
+        pin_id: pinId,
+        email: String(sess.email || "").trim().toLowerCase(),
+        expires_at: new Date(Number(sess.exp) * 1000).toISOString(),
+      },
+    };
+  }
 
   if (sess.typ === "admin") {
     if (String(sess.pwd_ver || "0") !== getAdminPasswordVersion(sess.email)) {
@@ -2647,6 +2851,373 @@ function validateSettingUpdate(key, rawVal) {
   return { error: "Key pengaturan tidak valid" };
 }
 
+/* ========================== POS & Outlet Operations Helpers ========================== */
+
+function parseHhMm(raw) {
+  const s = String(raw || "").trim();
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(s);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  return { h: h, m: min, totalMin: h * 60 + min, formatted: m[1] + ":" + m[2] };
+}
+
+function getWibParts(ms) {
+  const wib = new Date(ms + 7 * 3600000);
+  const year = wib.getUTCFullYear();
+  const month = wib.getUTCMonth() + 1;
+  const day = wib.getUTCDate();
+  const hours = wib.getUTCHours();
+  const minutes = wib.getUTCMinutes();
+  const mm = month < 10 ? "0" + month : String(month);
+  const dd = day < 10 ? "0" + day : String(day);
+  return {
+    year: year,
+    month: month,
+    day: day,
+    hours: hours,
+    minutes: minutes,
+    totalMin: hours * 60 + minutes,
+    ymd: year + "-" + mm + "-" + dd,
+  };
+}
+
+function isWithinOutletSchedule(openTime, closeTime, nowMs) {
+  const open = parseHhMm(openTime);
+  const close = parseHhMm(closeTime);
+  if (!open || !close) return false;
+  if (open.totalMin === close.totalMin) return true;
+  const wib = getWibParts(nowMs !== undefined ? nowMs : Date.now());
+  if (open.totalMin < close.totalMin) {
+    return wib.totalMin >= open.totalMin && wib.totalMin < close.totalMin;
+  }
+  // Jadwal lintas tengah malam (mis. 10:00 - 03:00 keesokan harinya)
+  return wib.totalMin >= open.totalMin || wib.totalMin < close.totalMin;
+}
+
+function computeSessionOpenUntil(openTime, closeTime, nowMs, overrideCloseTime) {
+  const now = nowMs !== undefined ? nowMs : Date.now();
+  const targetCloseStr = overrideCloseTime ? String(overrideCloseTime).trim() : String(closeTime || "").trim();
+  const close = parseHhMm(targetCloseStr);
+  if (!close) return null;
+  const wib = getWibParts(now);
+  let candidateMs = Date.UTC(wib.year, wib.month - 1, wib.day, close.h, close.m, 0, 0) - 7 * 3600000;
+  if (candidateMs <= now) {
+    candidateMs += 86400000;
+  }
+  return new Date(candidateMs).toISOString();
+}
+
+function parseIsoMs(raw) {
+  const s = cellToIso(raw);
+  if (!s) return 0;
+  const ms = Date.parse(s);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function computeOutletEffectiveStatus(row, nowMs) {
+  const now = nowMs !== undefined ? nowMs : Date.now();
+  const isHoliday = toBool(row && row.is_holiday, false);
+  const holidayDate = cellToYmd(row && row.holiday_date);
+  const wib = getWibParts(now);
+  if (isHoliday && (!holidayDate || holidayDate === wib.ymd)) {
+    return "holiday";
+  }
+  const openUntilMs = parseIsoMs(row && row.session_open_until);
+  if (openUntilMs > now) {
+    return "open";
+  }
+  if (isWithinOutletSchedule(row && row.open_time, row && row.close_time, now)) {
+    return "preparing";
+  }
+  return "closed";
+}
+
+function getOutletDisplayName(outletId) {
+  const clean = String(outletId || "").trim().toLowerCase();
+  for (let i = 0; i < DEFAULT_OUTLETS.length; i++) {
+    if (DEFAULT_OUTLETS[i].outlet_id === clean) return DEFAULT_OUTLETS[i].name;
+  }
+  return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : "";
+}
+
+function resolveOutletId(rawBranchOrId, outletRows) {
+  const raw = String(rawBranchOrId || "").trim().toLowerCase();
+  if (!raw) return "";
+  const list = Array.isArray(outletRows) && outletRows.length > 0 ? outletRows : DEFAULT_OUTLETS;
+  for (let i = 0; i < list.length; i++) {
+    const id = String(list[i].outlet_id || "").trim().toLowerCase();
+    if (id && raw === id) return id;
+  }
+  for (let i = 0; i < DEFAULT_OUTLETS.length; i++) {
+    const d = DEFAULT_OUTLETS[i];
+    if (raw === d.name.toLowerCase() || raw.indexOf(d.outlet_id) >= 0) {
+      return d.outlet_id;
+    }
+  }
+  for (let i = 0; i < list.length; i++) {
+    const id = String(list[i].outlet_id || "").trim().toLowerCase();
+    if (id && raw.indexOf(id) >= 0) return id;
+  }
+  return "";
+}
+
+function formatOutletStatusOut(row, nowMs) {
+  const now = nowMs !== undefined ? nowMs : Date.now();
+  const outletId = String(row.outlet_id || "").trim().toLowerCase();
+  const eff = computeOutletEffectiveStatus(row, now);
+  return {
+    outlet_id: outletId,
+    name: getOutletDisplayName(outletId),
+    effective_status: eff,
+    open_time: cellToHm(row.open_time) || "10:00",
+    close_time: cellToHm(row.close_time) || "22:00",
+    session_open_until: eff === "open" ? cellToIso(row.session_open_until) : "",
+    opened_at: cellToIso(row.opened_at),
+    opened_by: String(row.opened_by || ""),
+    is_holiday: eff === "holiday",
+    holiday_reason: eff === "holiday" ? String(row.holiday_reason || "") : "",
+    holiday_date: eff === "holiday" ? cellToYmd(row.holiday_date) : "",
+    updated_at: cellToIso(row.updated_at),
+    updated_by: String(row.updated_by || ""),
+  };
+}
+
+function seedDefaultOutletOps(ss) {
+  const existing = readRows(ss, "OutletOps");
+  const seen = {};
+  for (let i = 0; i < existing.length; i++) {
+    const id = String(existing[i].outlet_id || "").trim().toLowerCase();
+    if (id) seen[id] = true;
+  }
+  let changed = false;
+  const nextRows = existing.slice();
+  for (let i = 0; i < DEFAULT_OUTLETS.length; i++) {
+    const d = DEFAULT_OUTLETS[i];
+    if (!seen[d.outlet_id]) {
+      nextRows.push({
+        outlet_id: d.outlet_id,
+        open_time: d.open_time,
+        close_time: d.close_time,
+        session_open_until: "",
+        opened_at: "",
+        opened_by: "",
+        is_holiday: false,
+        holiday_reason: "",
+        holiday_date: "",
+        updated_at: "",
+        updated_by: "",
+      });
+      changed = true;
+    }
+  }
+  if (changed) {
+    writeAllRows(ss, "OutletOps", nextRows);
+  }
+}
+
+function readOutletOpsSafe(ss) {
+  const rows = readRows(ss, "OutletOps");
+  if (rows.length > 0) return rows;
+  return DEFAULT_OUTLETS.map(function (d) {
+    return {
+      outlet_id: d.outlet_id,
+      open_time: d.open_time,
+      close_time: d.close_time,
+      session_open_until: "",
+      opened_at: "",
+      opened_by: "",
+      is_holiday: false,
+      holiday_reason: "",
+      holiday_date: "",
+      updated_at: "",
+      updated_by: "",
+    };
+  });
+}
+
+function hashCashierPin(pin, salt, outletId) {
+  const secret = getTokenSecret();
+  if (!secret) throw new Error("TOKEN_SECRET belum dikonfigurasi");
+  const payload = String(salt) + ":" + String(outletId || "").trim().toLowerCase() + ":" + String(pin);
+  return bytesToHex(Utilities.computeHmacSha256Signature(payload, secret, Utilities.Charset.UTF_8));
+}
+
+function verifyCashierPinHash(pin, salt, outletId, expectedHash) {
+  const computed = hashCashierPin(pin, salt, outletId);
+  return constantTimeEqual(computed, String(expectedHash || "").trim().toLowerCase());
+}
+
+function sanitizeCashierPin(row) {
+  const outletId = String(row.outlet_id || "").trim().toLowerCase();
+  return {
+    pin_id: String(row.pin_id || ""),
+    outlet_id: outletId,
+    outlet_name: getOutletDisplayName(outletId),
+    staff_name: String(row.staff_name || ""),
+    is_active: toBool(row.is_active, false),
+    created_at: cellToIso(row.created_at),
+    updated_at: cellToIso(row.updated_at),
+  };
+}
+
+function checkCashierLoginRateLimit(outletId, clientId) {
+  const subj = String(outletId || "").trim().toLowerCase() + ":" + String(clientId || "anon").trim().toLowerCase();
+  const key = "rl_cashier_" + sha256Hex(subj);
+  const raw = CacheService.getScriptCache().get(key);
+  const count = raw ? Number(raw) || 0 : 0;
+  return { key: key, count: count, blocked: count >= CASHIER_LOGIN_RL_MAX_FAILS };
+}
+
+function recordCashierLoginFailure(rlKey, prevCount) {
+  CacheService.getScriptCache().put(rlKey, String((prevCount || 0) + 1), CASHIER_LOGIN_RL_WINDOW_SEC);
+}
+
+function clearCashierLoginRateLimit(rlKey) {
+  CacheService.getScriptCache().remove(rlKey);
+}
+
+function requireCashierSession(ss, token, requiredOutletId) {
+  const res = verifySessionDetailed(ss, token, "cashier");
+  if (!res.session) {
+    return { ok: false, httpCode: 401, message: "Sesi kasir berakhir atau tidak terautentikasi" };
+  }
+  if (requiredOutletId) {
+    const cleanReq = String(requiredOutletId).trim().toLowerCase();
+    if (res.session.outlet_id !== cleanReq) {
+      return { ok: false, httpCode: 403, message: "Kasir hanya dapat mengakses cabang sesinya sendiri" };
+    }
+  }
+  return { ok: true, session: res.session };
+}
+
+function revokeSessionsByPinId(ss, pinId) {
+  const cleanPinId = String(pinId || "").trim();
+  if (!cleanPinId) return;
+  const cache = CacheService.getScriptCache();
+  cache.put("revoked_pin_" + cleanPinId, "1", REVOKED_MARKER_TTL_SEC);
+  if (!ss) return;
+  const rows = readRows(ss, "Sessions");
+  const nowSec = Math.floor(Date.now() / 1000);
+  let changed = false;
+  const kept = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const rJti = String(r.jti || "").trim();
+    const rPinId = String(r.pin_id || "").trim();
+    const rExp = Number(r.exp) || 0;
+    const rRevoked = String(r.revoked_at || "").trim();
+    if (!rJti || rPinId === cleanPinId || rRevoked || rExp <= nowSec) {
+      if (rJti && rPinId === cleanPinId) {
+        cache.remove("sess_" + rJti);
+        cache.put("revoked_" + rJti, "1", REVOKED_MARKER_TTL_SEC);
+      }
+      changed = true;
+      continue;
+    }
+    kept.push(r);
+  }
+  if (changed) {
+    writeAllRows(ss, "Sessions", kept);
+  }
+}
+
+function invalidatePublicOutletsCache(outletId) {
+  const cache = CacheService.getScriptCache();
+  cache.remove("pub_outlets_status");
+  if (outletId) {
+    cache.remove("OUTLET_STAT_" + String(outletId).trim().toLowerCase());
+  }
+}
+
+function bumpOutletOrdersVersion(outletId, maybeDeadlineMs) {
+  const clean = String(outletId || "").trim().toLowerCase();
+  if (!clean) return "";
+  const cache = CacheService.getScriptCache();
+  const nextVer = String(Date.now()) + "-" + randomHex(3);
+  cache.put("OUTLET_VER_" + clean, nextVer, OUTLET_VERSION_TTL_SEC);
+  if (typeof maybeDeadlineMs === "number" && maybeDeadlineMs > 0) {
+    const prevRaw = cache.get("NEXT_DEADLINE_" + clean);
+    const prevMs = prevRaw !== null ? Number(prevRaw) || 0 : 0;
+    if (prevMs === 0 || maybeDeadlineMs < prevMs) {
+      cache.put("NEXT_DEADLINE_" + clean, String(maybeDeadlineMs), OUTLET_VERSION_TTL_SEC);
+    }
+  } else {
+    cache.remove("NEXT_DEADLINE_" + clean);
+  }
+  return nextVer;
+}
+
+function deductTransactionResources(ss, tx) {
+  if (!toBool(tx.stock_restored, false)) return { ok: true };
+  const items = parseItemsJson(tx.items_json);
+  if (items.length === 0) {
+    tx.stock_restored = "";
+    return { ok: true };
+  }
+  const products = readRows(ss, "Products");
+  const prodByCode = {};
+  for (let i = 0; i < products.length; i++) {
+    const nc = normalizeMenuCode(products[i].code);
+    if (nc) prodByCode[nc] = products[i];
+  }
+  const qtyByCode = {};
+  for (let i = 0; i < items.length; i++) {
+    const c = normalizeMenuCode(items[i].code);
+    const q = Math.max(0, Number(items[i].qty) || 0);
+    if (c && q > 0) qtyByCode[c] = (qtyByCode[c] || 0) + q;
+  }
+  const codes = Object.keys(qtyByCode);
+  for (let i = 0; i < codes.length; i++) {
+    const c = codes[i];
+    const prod = prodByCode[c];
+    if (!prod || String(prod.status || "Aktif") !== "Aktif") {
+      return { ok: false, error: "Produk sudah tidak tersedia: " + c };
+    }
+    const curStock = Math.max(0, Number(prod.stock) || 0);
+    if (curStock < qtyByCode[c]) {
+      return { ok: false, error: "Stok tidak mencukupi untuk mengaktifkan kembali pesanan: " + prod.name };
+    }
+  }
+  const nowIso = new Date().toISOString();
+  for (let i = 0; i < codes.length; i++) {
+    const c = codes[i];
+    const prod = prodByCode[c];
+    prod.stock = Math.max(0, Number(prod.stock) || 0) - qtyByCode[c];
+    prod.updated_at = nowIso;
+  }
+  writeAllRows(ss, "Products", products);
+  tx.stock_restored = "";
+  return { ok: true };
+}
+
+function expirePendingOrdersForOutletInLock(ss, outletId, nowMs) {
+  const txRows = readRows(ss, "Transactions");
+  const nowIso = new Date(nowMs).toISOString();
+  let changed = false;
+  for (let i = 0; i < txRows.length; i++) {
+    const row = txRows[i];
+    if (String(row.type || "IN") !== "IN") continue;
+    if (resolveOutletId(row.branch) !== outletId) continue;
+    const lifecycle = deriveOrderLifecycleStatus(row);
+    if (lifecycle !== "pending_confirmation") continue;
+    const deadlineMs = parseIsoMs(row.confirm_deadline);
+    if (deadlineMs > 0 && nowMs > deadlineMs) {
+      row.order_status = "expired";
+      row.status = "Batal";
+      row.cancelled_at = nowIso;
+      row.cancel_reason = "Batas waktu konfirmasi kasir berakhir";
+      restoreTransactionResources(ss, row);
+      changed = true;
+    }
+  }
+  if (changed) {
+    writeAllRows(ss, "Transactions", txRows);
+    bumpOutletOrdersVersion(outletId);
+  }
+  return { rows: txRows, expiredAny: changed };
+}
+
 /* ========================== HTTP Entrypoints ========================== */
 
 function doGet() {
@@ -3292,6 +3863,651 @@ function doPost(e) {
       });
     }
 
+    /* -------------------- Cashier Auth, POS Polling & Outlet Operations -------------------- */
+
+    if (endpoint === "/outlets/status" && (method === "GET" || method === "POST")) {
+      const cache = CacheService.getScriptCache();
+      const cached = cache.get("pub_outlets_status");
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached);
+          if (parsed && Array.isArray(parsed.outlets)) {
+            return ok({
+              outlets: parsed.outlets,
+              server_time: new Date().toISOString(),
+            });
+          }
+        } catch (e) {
+          // Ignore malformed cache and recompute
+        }
+      }
+      const nowMs = Date.now();
+      const outletRows = readOutletOpsSafe(ss);
+      const outlets = outletRows.map(function (r) {
+        return formatOutletStatusOut(r, nowMs);
+      });
+      const payloadOut = { outlets: outlets, server_time: new Date(nowMs).toISOString() };
+      cache.put("pub_outlets_status", JSON.stringify(payloadOut), PUBLIC_OUTLETS_CACHE_TTL_SEC);
+      return ok(payloadOut);
+    }
+
+    if (endpoint === "/cashier/login" && method === "POST") {
+      const outletRows = readOutletOpsSafe(ss);
+      const outletId = resolveOutletId(body.outlet_id || body.branch, outletRows);
+      const pin = String(body.pin || "").trim();
+      const clientId = String(body.client_id || "default").trim().slice(0, 64);
+
+      if (!outletId || !/^\d{4,6}$/.test(pin)) {
+        return fail(401, "Cabang atau PIN kasir salah");
+      }
+      if (!getTokenSecret()) {
+        return fail(500, "Konfigurasi keamanan server belum lengkap");
+      }
+
+      const rl = checkCashierLoginRateLimit(outletId, clientId);
+      if (rl.blocked) {
+        return fail(429, "Terlalu banyak percobaan PIN salah. Coba lagi dalam 15 menit.");
+      }
+
+      const pins = readRows(ss, "CashierPins");
+      let matchedPin = null;
+      for (let i = 0; i < pins.length; i++) {
+        const p = pins[i];
+        if (!toBool(p.is_active, false)) continue;
+        if (String(p.outlet_id || "").trim().toLowerCase() !== outletId) continue;
+        const salt = String(p.pin_salt || "").trim();
+        const storedHash = String(p.pin_hash || "").trim();
+        if (!salt || !storedHash) continue;
+        if (verifyCashierPinHash(pin, salt, outletId, storedHash)) {
+          matchedPin = p;
+          break;
+        }
+      }
+
+      if (!matchedPin) {
+        // Constant-work dummy hash untuk mengurangi timing leak
+        hashCashierPin(pin, "0123456789abcdef0123456789abcdef", outletId);
+        recordCashierLoginFailure(rl.key, rl.count);
+        return fail(401, "Cabang atau PIN kasir salah");
+      }
+
+      clearCashierLoginRateLimit(rl.key);
+      if (!checkLoginSuccessRateLimit("cashier", matchedPin.pin_id)) {
+        return fail(429, "Terlalu banyak aktivitas login kasir. Coba lagi nanti.");
+      }
+
+      return withLock(function () {
+        const freshPins = readRows(ss, "CashierPins");
+        const freshPin = freshPins.find(function (p) {
+          return String(p.pin_id || "") === String(matchedPin.pin_id || "") && toBool(p.is_active, false);
+        });
+        if (!freshPin) return fail(401, "Cabang atau PIN kasir salah");
+        const staffName = String(freshPin.staff_name || "Kasir").trim();
+        const sess = issueSession(ss, "cashier", "cashier@" + outletId + ".local", "cashier", {
+          outlet_id: outletId,
+          staff_name: staffName,
+          pin_id: String(freshPin.pin_id || ""),
+        });
+        CacheService.getScriptCache().remove("revoked_pin_" + String(freshPin.pin_id || ""));
+        appendAudit(
+          ss,
+          staffName + " (" + outletId + ")",
+          "CASHIER_LOGIN",
+          "CashierPins:" + freshPin.pin_id,
+          "SUCCESS",
+          "Login kasir cabang " + outletId
+        );
+        return ok({
+          token: sess.token,
+          expires_at: sess.expires_at,
+          session: {
+            role: "cashier",
+            outlet_id: outletId,
+            outlet_name: getOutletDisplayName(outletId),
+            staff_name: staffName,
+            pin_id: String(freshPin.pin_id || ""),
+            expires_at: sess.expires_at,
+          },
+        });
+      });
+    }
+
+    if (endpoint === "/cashier/me" && method === "GET") {
+      const auth = requireCashierSession(ss, token);
+      if (!auth.ok) return fail(auth.httpCode, auth.message);
+      const sess = auth.session;
+      const nowMs = Date.now();
+      const outletRows = readOutletOpsSafe(ss);
+      const outletRow = outletRows.find(function (r) {
+        return String(r.outlet_id || "").trim().toLowerCase() === sess.outlet_id;
+      });
+      return ok({
+        session: {
+          role: "cashier",
+          outlet_id: sess.outlet_id,
+          outlet_name: getOutletDisplayName(sess.outlet_id),
+          staff_name: sess.staff_name,
+          pin_id: sess.pin_id,
+          expires_at: sess.expires_at,
+        },
+        outlet_status: outletRow ? formatOutletStatusOut(outletRow, nowMs) : null,
+        server_time: new Date(nowMs).toISOString(),
+      });
+    }
+
+    if (endpoint === "/cashier/logout" && method === "POST") {
+      const auth = requireCashierSession(ss, token);
+      if (!auth.ok) return fail(auth.httpCode, auth.message);
+      return withLock(function () {
+        appendAudit(
+          ss,
+          auth.session.staff_name + " (" + auth.session.outlet_id + ")",
+          "CASHIER_LOGOUT",
+          "CashierPins:" + auth.session.pin_id,
+          "SUCCESS",
+          "Logout kasir"
+        );
+        revokeSession(ss, auth.session.jti);
+        return ok({});
+      });
+    }
+
+    if (endpoint === "/cashier/orders/poll" && (method === "GET" || method === "POST")) {
+      const auth = requireCashierSession(ss, token);
+      if (!auth.ok) return fail(auth.httpCode, auth.message);
+      const sess = auth.session;
+      const outletId = sess.outlet_id;
+      const sinceVersion = String(body.since_version || "").trim();
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const cache = CacheService.getScriptCache();
+
+      const cachedVer = cache.get("OUTLET_VER_" + outletId);
+      const cachedNextDeadlineRaw = cache.get("NEXT_DEADLINE_" + outletId);
+      const cachedStatusRaw = cache.get("OUTLET_STAT_" + outletId);
+
+      // Fast path: 0 Google Sheets reads jika versi sama, belum melewati deadline terdekat, dan status outlet belum habis
+      if (sinceVersion && cachedVer && sinceVersion === cachedVer && cachedNextDeadlineRaw !== null && cachedStatusRaw) {
+        const nextDeadlineMs = Number(cachedNextDeadlineRaw) || 0;
+        let cachedOutletStatus = null;
+        try {
+          cachedOutletStatus = JSON.parse(cachedStatusRaw);
+        } catch (e) {
+          cachedOutletStatus = null;
+        }
+        const statusStillFresh =
+          cachedOutletStatus &&
+          (!cachedOutletStatus.session_open_until || parseIsoMs(cachedOutletStatus.session_open_until) > nowMs);
+        if (statusStillFresh && (nextDeadlineMs === 0 || nowMs < nextDeadlineMs)) {
+          return ok({
+            unchanged: true,
+            version: cachedVer,
+            server_time: nowIso,
+            outlet_status: cachedOutletStatus,
+          });
+        }
+      }
+
+      // Full path: baca pesanan cabang dalam 24 jam terakhir / aktif + lazy expiration
+      let txRows = readRows(ss, "Transactions");
+      const cutoffMs = nowMs - 86400000;
+      let needsLazyExpire = false;
+      for (let i = 0; i < txRows.length; i++) {
+        const r = txRows[i];
+        if (String(r.type || "IN") !== "IN") continue;
+        if (resolveOutletId(r.branch) !== outletId) continue;
+        if (deriveOrderLifecycleStatus(r) === "pending_confirmation") {
+          const dlMs = parseIsoMs(r.confirm_deadline);
+          if (dlMs > 0 && nowMs > dlMs) {
+            needsLazyExpire = true;
+            break;
+          }
+        }
+      }
+
+      if (needsLazyExpire) {
+        const expResult = withLock(function () {
+          return expirePendingOrdersForOutletInLock(ss, outletId, nowMs);
+        });
+        if (expResult && Array.isArray(expResult.rows)) {
+          txRows = expResult.rows;
+        }
+      }
+
+      const outletRows = readOutletOpsSafe(ss);
+      const outletRow = outletRows.find(function (r) {
+        return String(r.outlet_id || "").trim().toLowerCase() === outletId;
+      });
+      const outletStatus = outletRow ? formatOutletStatusOut(outletRow, nowMs) : null;
+
+      const pendingConfirmation = [];
+      const active = [];
+      const recentCompleted = [];
+      const recentCancelled = [];
+      let nearestDeadlineMs = 0;
+
+      for (let i = 0; i < txRows.length; i++) {
+        const r = txRows[i];
+        if (String(r.type || "IN") !== "IN") continue;
+        if (resolveOutletId(r.branch, outletRows) !== outletId) continue;
+        const formatted = formatTransactionOut(r);
+        const st = formatted.order_status;
+        const tsMs = parseIsoMs(formatted.timestamp);
+        const isRecent = tsMs === 0 || tsMs >= cutoffMs;
+
+        if (st === "pending_confirmation") {
+          pendingConfirmation.push(formatted);
+          const dlMs = parseIsoMs(formatted.confirm_deadline);
+          if (dlMs > 0 && (nearestDeadlineMs === 0 || dlMs < nearestDeadlineMs)) {
+            nearestDeadlineMs = dlMs;
+          }
+        } else if (st === "confirmed" || st === "cooking" || st === "ready") {
+          active.push(formatted);
+        } else if (st === "completed" && isRecent) {
+          recentCompleted.push(formatted);
+        } else if ((st === "cancelled" || st === "expired") && isRecent) {
+          recentCancelled.push(formatted);
+        }
+      }
+
+      let currentVer = cache.get("OUTLET_VER_" + outletId);
+      if (!currentVer) {
+        currentVer = String(nowMs) + "-" + randomHex(3);
+        cache.put("OUTLET_VER_" + outletId, currentVer, OUTLET_VERSION_TTL_SEC);
+      }
+      cache.put("NEXT_DEADLINE_" + outletId, String(nearestDeadlineMs), OUTLET_VERSION_TTL_SEC);
+      if (outletStatus) {
+        cache.put("OUTLET_STAT_" + outletId, JSON.stringify(outletStatus), PUBLIC_OUTLETS_CACHE_TTL_SEC);
+      }
+
+      return ok({
+        unchanged: false,
+        version: currentVer,
+        server_time: nowIso,
+        outlet_status: outletStatus,
+        pending_confirmation: pendingConfirmation,
+        active: active,
+        recent_completed: recentCompleted,
+        recent_cancelled: recentCancelled,
+      });
+    }
+
+    if (
+      endpoint.indexOf("/cashier/orders/") === 0 &&
+      endpoint.slice(-"/status".length) === "/status" &&
+      method === "PUT"
+    ) {
+      const auth = requireCashierSession(ss, token);
+      if (!auth.ok) return fail(auth.httpCode, auth.message);
+      const sess = auth.session;
+      const orderId = safeDecodeSegment(endpoint.slice("/cashier/orders/".length, -"/status".length));
+      if (!orderId) return fail(400, "ID pesanan tidak valid");
+
+      const nextOrderStatus = String(body.order_status || body.status || "").trim().toLowerCase();
+      const cancelReason = String(body.cancel_reason || "").trim().slice(0, 200);
+      if (
+        nextOrderStatus !== "confirmed" &&
+        nextOrderStatus !== "cooking" &&
+        nextOrderStatus !== "ready" &&
+        nextOrderStatus !== "completed" &&
+        nextOrderStatus !== "cancelled"
+      ) {
+        return fail(400, "Status pesanan tidak valid");
+      }
+      if (nextOrderStatus === "cancelled" && cancelReason.length < 2) {
+        return fail(400, "Alasan pembatalan wajib diisi (minimal 2 karakter)");
+      }
+
+      return withLock(function () {
+        const rows = readRows(ss, "Transactions");
+        const idx = rows.findIndex(function (r) {
+          return String(r.id || "") === orderId && String(r.type || "IN") === "IN";
+        });
+        if (idx < 0) return fail(404, "Pesanan tidak ditemukan");
+
+        const row = rows[idx];
+        const rowOutletId = resolveOutletId(row.branch, readOutletOpsSafe(ss));
+        if (rowOutletId !== sess.outlet_id) {
+          return fail(403, "Kasir hanya dapat mengelola pesanan milik cabangnya sendiri");
+        }
+
+        const currentLifecycle = deriveOrderLifecycleStatus(row);
+        const allowedNext = VALID_ORDER_TRANSITIONS[currentLifecycle] || [];
+        if (allowedNext.indexOf(nextOrderStatus) < 0) {
+          return fail(409, "Transisi status dari " + currentLifecycle + " ke " + nextOrderStatus + " tidak diizinkan");
+        }
+
+        const nowMs = Date.now();
+        const nowIso = new Date(nowMs).toISOString();
+
+        // Pencegahan drama dapur: tolak konfirmasi jika sudah melewati confirm_deadline
+        if (currentLifecycle === "pending_confirmation" && nextOrderStatus === "confirmed") {
+          const deadlineMs = parseIsoMs(row.confirm_deadline);
+          if (deadlineMs > 0 && nowMs > deadlineMs) {
+            row.order_status = "expired";
+            row.status = "Batal";
+            row.cancelled_at = nowIso;
+            row.cancel_reason = "Batas waktu konfirmasi kasir berakhir";
+            restoreTransactionResources(ss, row);
+            writeAllRows(ss, "Transactions", rows);
+            bumpOutletOrdersVersion(sess.outlet_id);
+            return jsonResponse({
+              ok: false,
+              code: 409,
+              error_code: "ORDER_EXPIRED",
+              error: "Waktu konfirmasi pesanan sudah habis. Pesanan otomatis kedaluwarsa.",
+              item: formatTransactionOut(row),
+              meta: { error_code: "ORDER_EXPIRED" },
+            });
+          }
+          row.order_status = "confirmed";
+          row.status = "Proses";
+          row.confirmed_at = nowIso;
+          row.confirmed_by = sess.staff_name;
+        } else if (nextOrderStatus === "cooking") {
+          row.order_status = "cooking";
+          row.status = "Proses";
+          row.cooking_at = nowIso;
+        } else if (nextOrderStatus === "ready") {
+          row.order_status = "ready";
+          row.status = "Proses";
+          row.ready_at = nowIso;
+        } else if (nextOrderStatus === "completed") {
+          row.order_status = "completed";
+          row.status = "Selesai";
+          row.completed_at = nowIso;
+        } else if (nextOrderStatus === "cancelled") {
+          row.order_status = "cancelled";
+          row.status = "Batal";
+          row.cancelled_at = nowIso;
+          row.cancel_reason = cancelReason;
+          restoreTransactionResources(ss, row);
+        }
+
+        writeAllRows(ss, "Transactions", rows);
+        bumpOutletOrdersVersion(sess.outlet_id);
+        appendAudit(
+          ss,
+          sess.staff_name + " (" + sess.outlet_id + ")",
+          "ORDER_STATUS",
+          "Transactions:" + orderId,
+          "SUCCESS",
+          currentLifecycle + " -> " + nextOrderStatus + (cancelReason ? " (" + cancelReason + ")" : "")
+        );
+        return ok({ item: formatTransactionOut(row) });
+      });
+    }
+
+    if (
+      endpoint.indexOf("/orders/") === 0 &&
+      endpoint.slice(-"/extend-wait".length) === "/extend-wait" &&
+      method === "POST"
+    ) {
+      const orderId = safeDecodeSegment(endpoint.slice("/orders/".length, -"/extend-wait".length));
+      if (!orderId) return fail(400, "ID pesanan tidak valid");
+
+      const memberSess = token ? verifySession(ss, token, "member") : null;
+      const rawContact = String(body.contact || "").trim();
+      const contactEmail = rawContact ? validateEmail(rawContact) : null;
+      const contactPhone = rawContact ? normalizePhone(rawContact) : null;
+
+      if (!memberSess && !contactEmail && !contactPhone) {
+        return fail(401, "Diperlukan sesi member atau kontak pemesan untuk memperpanjang waktu tunggu");
+      }
+
+      return withLock(function () {
+        const rows = readRows(ss, "Transactions");
+        const idx = rows.findIndex(function (r) {
+          return String(r.id || "") === orderId && String(r.type || "IN") === "IN";
+        });
+        if (idx < 0) return fail(404, "Pesanan tidak ditemukan");
+
+        const row = rows[idx];
+        const memberOwns =
+          memberSess &&
+          (String(row.user_email || "").toLowerCase() === memberSess.email ||
+            (memberSess.user &&
+              memberSess.user.phone &&
+              normalizePhone(row.user_phone) === normalizePhone(memberSess.user.phone)));
+        const contactOwns =
+          (contactEmail && String(row.user_email || "").toLowerCase() === contactEmail) ||
+          (contactPhone && normalizePhone(row.user_phone) === contactPhone);
+        if (!memberOwns && !contactOwns) {
+          return fail(403, "Anda tidak memiliki akses untuk memperpanjang pesanan ini");
+        }
+
+        const extCount = Math.max(0, Number(row.confirm_extended_count) || 0);
+        if (extCount >= ORDER_EXTEND_MAX_COUNT) {
+          return jsonResponse({
+            ok: false,
+            code: 409,
+            error_code: "EXTEND_LIMIT_REACHED",
+            error: "Batas perpanjangan waktu tunggu (maksimal 1x) sudah tercapai.",
+            meta: { error_code: "EXTEND_LIMIT_REACHED" },
+          });
+        }
+
+        const nowMs = Date.now();
+        const lifecycle = deriveOrderLifecycleStatus(row);
+        const deadlineMs = parseIsoMs(row.confirm_deadline);
+        const withinGrace =
+          deadlineMs > 0 && nowMs <= deadlineMs + ORDER_EXTEND_GRACE_SEC * 1000;
+
+        const canExtend =
+          (lifecycle === "pending_confirmation" && (deadlineMs === 0 || withinGrace)) ||
+          (lifecycle === "expired" && withinGrace);
+
+        if (!canExtend) {
+          return jsonResponse({
+            ok: false,
+            code: 409,
+            error_code: "ORDER_NOT_EXTENDABLE",
+            error: "Pesanan tidak dapat diperpanjang lagi pada status saat ini.",
+            meta: { error_code: "ORDER_NOT_EXTENDABLE", order_status: lifecycle },
+          });
+        }
+
+        // Jika sebelumnya sempat terkena lazy-expire (stok sudah dikembalikan), re-deduct stok dengan aman
+        if (toBool(row.stock_restored, false)) {
+          const rededuct = deductTransactionResources(ss, row);
+          if (!rededuct.ok) {
+            return fail(409, rededuct.error || "Stok tidak mencukupi untuk memperpanjang pesanan");
+          }
+        }
+
+        const newDeadlineMs = nowMs + ORDER_EXTEND_DURATION_SEC * 1000;
+        row.order_status = "pending_confirmation";
+        row.status = "Proses";
+        row.cancelled_at = "";
+        row.cancel_reason = "";
+        row.confirm_deadline = new Date(newDeadlineMs).toISOString();
+        row.confirm_extended_count = extCount + 1;
+
+        writeAllRows(ss, "Transactions", rows);
+        const rowOutletId = resolveOutletId(row.branch, readOutletOpsSafe(ss));
+        if (rowOutletId) {
+          bumpOutletOrdersVersion(rowOutletId, newDeadlineMs);
+        }
+        appendAudit(
+          ss,
+          (memberSess && memberSess.email) || contactPhone || contactEmail || "customer",
+          "ORDER_EXTEND",
+          "Transactions:" + orderId,
+          "SUCCESS",
+          "Perpanjang waktu tunggu +3 menit"
+        );
+        return ok({ item: formatTransactionOut(row) });
+      });
+    }
+
+    if (endpoint.indexOf("/outlets/") === 0 && endpoint !== "/outlets/status") {
+      const restPath = endpoint.slice("/outlets/".length);
+      const slashIdx = restPath.indexOf("/");
+      if (slashIdx > 0) {
+        const rawOutletSeg = safeDecodeSegment(restPath.slice(0, slashIdx));
+        const actionSeg = restPath.slice(slashIdx + 1);
+        const outletRowsPre = readOutletOpsSafe(ss);
+        const targetOutletId = resolveOutletId(rawOutletSeg, outletRowsPre);
+
+        if (
+          (actionSeg === "open" && method === "POST") ||
+          (actionSeg === "holiday" && method === "POST") ||
+          (actionSeg === "close" && method === "POST") ||
+          (actionSeg === "schedule" && method === "PUT")
+        ) {
+          // Otorisasi: boleh Kasir (hanya cabangnya sendiri) ATAU Admin (cabang mana saja)
+          const adminAuth = verifySession(ss, token, "admin");
+          let actorLabel = "";
+          if (adminAuth) {
+            actorLabel = adminAuth.email;
+          } else {
+            const cashierAuth = requireCashierSession(ss, token, targetOutletId || rawOutletSeg);
+            if (!cashierAuth.ok) return fail(cashierAuth.httpCode, cashierAuth.message);
+            actorLabel = cashierAuth.session.staff_name + " (kasir)";
+          }
+
+          if (!targetOutletId) return fail(404, "Cabang tidak ditemukan");
+
+          if (actionSeg === "open") {
+            const closeOverride = body.close_time_override ? String(body.close_time_override).trim() : "";
+            if (closeOverride && !parseHhMm(closeOverride)) {
+              return fail(400, "Format close_time_override harus HH:mm");
+            }
+            return withLock(function () {
+              seedDefaultOutletOps(ss);
+              const rows = readRows(ss, "OutletOps");
+              const idx = rows.findIndex(function (r) {
+                return String(r.outlet_id || "").trim().toLowerCase() === targetOutletId;
+              });
+              if (idx < 0) return fail(404, "Cabang tidak ditemukan");
+              const nowMs = Date.now();
+              const nowIso = new Date(nowMs).toISOString();
+              const openUntil = computeSessionOpenUntil(
+                rows[idx].open_time,
+                rows[idx].close_time,
+                nowMs,
+                closeOverride || null
+              );
+              if (!openUntil) return fail(400, "Jam tutup cabang tidak valid");
+              rows[idx].session_open_until = openUntil;
+              rows[idx].opened_at = nowIso;
+              rows[idx].opened_by = actorLabel;
+              rows[idx].is_holiday = false;
+              rows[idx].holiday_reason = "";
+              rows[idx].holiday_date = "";
+              rows[idx].updated_at = nowIso;
+              rows[idx].updated_by = actorLabel;
+              writeAllRows(ss, "OutletOps", rows);
+              invalidatePublicOutletsCache(targetOutletId);
+              bumpOutletOrdersVersion(targetOutletId);
+              appendAudit(ss, actorLabel, "OUTLET_OPEN", "OutletOps:" + targetOutletId, "SUCCESS", "Buka s/d " + openUntil);
+              return ok({ outlet: formatOutletStatusOut(rows[idx], nowMs), server_time: nowIso });
+            });
+          }
+
+          if (actionSeg === "holiday") {
+            const reason = String(body.holiday_reason || "").trim();
+            if (reason.length < 2 || reason.length > 120) {
+              return fail(400, "Alasan libur wajib diisi (2-120 karakter)");
+            }
+            const rawDate = body.holiday_date ? String(body.holiday_date).trim() : "";
+            if (rawDate && !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+              return fail(400, "Format holiday_date harus YYYY-MM-DD");
+            }
+            return withLock(function () {
+              seedDefaultOutletOps(ss);
+              const rows = readRows(ss, "OutletOps");
+              const idx = rows.findIndex(function (r) {
+                return String(r.outlet_id || "").trim().toLowerCase() === targetOutletId;
+              });
+              if (idx < 0) return fail(404, "Cabang tidak ditemukan");
+              const nowMs = Date.now();
+              const nowIso = new Date(nowMs).toISOString();
+              rows[idx].is_holiday = true;
+              rows[idx].holiday_reason = reason;
+              rows[idx].holiday_date = rawDate;
+              rows[idx].session_open_until = "";
+              rows[idx].updated_at = nowIso;
+              rows[idx].updated_by = actorLabel;
+              writeAllRows(ss, "OutletOps", rows);
+              invalidatePublicOutletsCache(targetOutletId);
+              bumpOutletOrdersVersion(targetOutletId);
+              appendAudit(ss, actorLabel, "OUTLET_HOLIDAY", "OutletOps:" + targetOutletId, "SUCCESS", reason);
+              return ok({ outlet: formatOutletStatusOut(rows[idx], nowMs), server_time: nowIso });
+            });
+          }
+
+          if (actionSeg === "close") {
+            return withLock(function () {
+              seedDefaultOutletOps(ss);
+              const rows = readRows(ss, "OutletOps");
+              const idx = rows.findIndex(function (r) {
+                return String(r.outlet_id || "").trim().toLowerCase() === targetOutletId;
+              });
+              if (idx < 0) return fail(404, "Cabang tidak ditemukan");
+              const nowMs = Date.now();
+              const nowIso = new Date(nowMs).toISOString();
+              rows[idx].session_open_until = "";
+              rows[idx].is_holiday = false;
+              rows[idx].holiday_reason = "";
+              rows[idx].holiday_date = "";
+              rows[idx].updated_at = nowIso;
+              rows[idx].updated_by = actorLabel;
+              writeAllRows(ss, "OutletOps", rows);
+              invalidatePublicOutletsCache(targetOutletId);
+              bumpOutletOrdersVersion(targetOutletId);
+              appendAudit(ss, actorLabel, "OUTLET_CLOSE", "OutletOps:" + targetOutletId, "SUCCESS", "Tutup manual");
+              return ok({ outlet: formatOutletStatusOut(rows[idx], nowMs), server_time: nowIso });
+            });
+          }
+
+          if (actionSeg === "schedule") {
+            const openParsed = parseHhMm(body.open_time);
+            const closeParsed = parseHhMm(body.close_time);
+            if (!openParsed || !closeParsed) {
+              return fail(400, "Format open_time dan close_time harus HH:mm");
+            }
+            return withLock(function () {
+              seedDefaultOutletOps(ss);
+              const rows = readRows(ss, "OutletOps");
+              const idx = rows.findIndex(function (r) {
+                return String(r.outlet_id || "").trim().toLowerCase() === targetOutletId;
+              });
+              if (idx < 0) return fail(404, "Cabang tidak ditemukan");
+              const nowMs = Date.now();
+              const nowIso = new Date(nowMs).toISOString();
+              const wasOpen = computeOutletEffectiveStatus(rows[idx], nowMs) === "open";
+              rows[idx].open_time = openParsed.formatted;
+              rows[idx].close_time = closeParsed.formatted;
+              if (wasOpen) {
+                const syncedUntil = computeSessionOpenUntil(
+                  openParsed.formatted,
+                  closeParsed.formatted,
+                  nowMs,
+                  null
+                );
+                if (syncedUntil) rows[idx].session_open_until = syncedUntil;
+              }
+              rows[idx].updated_at = nowIso;
+              rows[idx].updated_by = actorLabel;
+              writeAllRows(ss, "OutletOps", rows);
+              invalidatePublicOutletsCache(targetOutletId);
+              bumpOutletOrdersVersion(targetOutletId);
+              appendAudit(
+                ss,
+                actorLabel,
+                "OUTLET_SCHEDULE",
+                "OutletOps:" + targetOutletId,
+                "SUCCESS",
+                openParsed.formatted + "-" + closeParsed.formatted
+              );
+              return ok({ outlet: formatOutletStatusOut(rows[idx], nowMs), server_time: nowIso });
+            });
+          }
+        }
+      }
+    }
+
     /* -------------------- Public / Member Storefront Endpoints -------------------- */
 
     if (endpoint === "/products" && method === "GET") {
@@ -3555,6 +4771,61 @@ function doPost(e) {
           }
         }
 
+        // Validasi operasional cabang: bila cabang tujuan terdaftar di OutletOps, wajib berstatus "open"
+        const nowCheckMs = Date.now();
+        const outletOpsRows = readRows(ss, "OutletOps");
+        const targetOutletId = branch ? resolveOutletId(branch, outletOpsRows) : "";
+        if (targetOutletId && outletOpsRows.length > 0) {
+          const matchedOutlet = outletOpsRows.find(function (r) {
+            return String(r.outlet_id || "").trim().toLowerCase() === targetOutletId;
+          });
+          if (matchedOutlet) {
+            const effStatus = computeOutletEffectiveStatus(matchedOutlet, nowCheckMs);
+            if (effStatus !== "open") {
+              const openOutlets = outletOpsRows
+                .map(function (r) {
+                  return formatOutletStatusOut(r, nowCheckMs);
+                })
+                .filter(function (o) {
+                  return o.effective_status === "open";
+                })
+                .map(function (o) {
+                  return {
+                    outlet_id: o.outlet_id,
+                    name: o.name,
+                    open_time: o.open_time,
+                    close_time: o.close_time,
+                    session_open_until: o.session_open_until,
+                  };
+                });
+              const holidayReason = effStatus === "holiday" ? String(matchedOutlet.holiday_reason || "") : "";
+              const msg =
+                effStatus === "holiday"
+                  ? "Cabang sedang libur: " + (holidayReason || "Tutup sementara")
+                  : effStatus === "preparing"
+                    ? "Cabang sedang persiapan buka. Tunggu konfirmasi kasir atau pilih cabang lain yang sudah buka."
+                    : "Cabang sedang tutup saat ini.";
+              return jsonResponse({
+                ok: false,
+                code: 409,
+                error_code: "OUTLET_NOT_OPEN",
+                error: msg,
+                outlet_id: targetOutletId,
+                outlet_status: effStatus,
+                holiday_reason: holidayReason,
+                open_outlets: openOutlets,
+                meta: {
+                  error_code: "OUTLET_NOT_OPEN",
+                  outlet_id: targetOutletId,
+                  outlet_status: effStatus,
+                  holiday_reason: holidayReason,
+                  open_outlets: openOutlets,
+                },
+              });
+            }
+          }
+        }
+
         const products = readRows(ss, "Products");
         const prodByCode = {};
         for (let i = 0; i < products.length; i++) {
@@ -3640,7 +4911,10 @@ function doPost(e) {
         }
 
         const amount = Math.max(0, subtotal - discountIdr);
-        const nowIso = new Date().toISOString();
+        const nowMs = Date.now();
+        const nowIso = new Date(nowMs).toISOString();
+        const confirmDeadlineMs = nowMs + ORDER_CONFIRM_TIMEOUT_SEC * 1000;
+        const confirmDeadlineIso = new Date(confirmDeadlineMs).toISOString();
 
         for (let i = 0; i < requestedCodes.length; i++) {
           const code = requestedCodes[i];
@@ -3676,11 +4950,24 @@ function doPost(e) {
           voucher_code: appliedVoucher,
           items_json: JSON.stringify(canonicalItems),
           stock_restored: "",
+          order_status: "pending_confirmation",
+          confirm_deadline: confirmDeadlineIso,
+          confirm_extended_count: 0,
+          confirmed_at: "",
+          confirmed_by: "",
+          cooking_at: "",
+          ready_at: "",
+          completed_at: "",
+          cancelled_at: "",
+          cancel_reason: "",
         };
 
         const txRows = readRows(ss, "Transactions");
         txRows.unshift(tx);
         writeAllRows(ss, "Transactions", txRows);
+        if (targetOutletId) {
+          bumpOutletOrdersVersion(targetOutletId, confirmDeadlineMs);
+        }
 
         // Atomic voucher usage increment + VoucherRedemptions log inside the same ScriptLock
         if (appliedVoucher && voucherEval) {
@@ -4096,10 +5383,19 @@ function doPost(e) {
               return fail(400, "Status tidak valid");
             }
             if (nextStatus !== currentStatus) {
+              const nowIso = new Date().toISOString();
               rows[idx].status = nextStatus;
               statusChanged = true;
 
-              if (nextStatus === "Batal") {
+              if (nextStatus === "Selesai") {
+                rows[idx].order_status = "completed";
+                rows[idx].completed_at = nowIso;
+              } else if (nextStatus === "Batal") {
+                rows[idx].order_status = "cancelled";
+                rows[idx].cancelled_at = nowIso;
+                if (!String(rows[idx].cancel_reason || "").trim()) {
+                  rows[idx].cancel_reason = String(body.cancel_reason || "Dibatalkan oleh admin").trim().slice(0, 200);
+                }
                 restoreTransactionResources(ss, rows[idx]);
               }
             }
@@ -4112,6 +5408,10 @@ function doPost(e) {
           }
 
           writeAllRows(ss, "Transactions", rows);
+          const txOutletId = resolveOutletId(rows[idx].branch);
+          if (txOutletId) {
+            bumpOutletOrdersVersion(txOutletId);
+          }
           appendAudit(
             ss,
             adminSess.email,
@@ -4444,13 +5744,155 @@ function doPost(e) {
       return ok({ items: rows });
     }
 
+    /* ---- Admin Cashier PINs (Owner Only) ---- */
+
+    if (endpoint === "/admin/cashier-pins" && method === "GET") {
+      if (!isOwner) return fail(403, "Akses ditolak");
+      const rows = readRows(ss, "CashierPins").map(sanitizeCashierPin);
+      return ok({ items: rows });
+    }
+
+    if (endpoint === "/admin/cashier-pins" && method === "POST") {
+      if (!isOwner) return fail(403, "Akses ditolak");
+      const outletRows = readOutletOpsSafe(ss);
+      const outletId = resolveOutletId(body.outlet_id || body.branch, outletRows);
+      if (!outletId) return fail(400, "outlet_id tidak valid");
+      const staffName = String(body.staff_name || "").trim().slice(0, 80);
+      if (staffName.length < 2) return fail(400, "Nama staf kasir wajib minimal 2 karakter");
+      const rawPin = body.pin !== undefined ? String(body.pin || "").trim() : "";
+      const existingPinId = String(body.pin_id || "").trim();
+      if (!existingPinId && !/^\d{4,6}$/.test(rawPin)) {
+        return fail(400, "PIN kasir wajib 4-6 digit angka");
+      }
+      if (rawPin && !/^\d{4,6}$/.test(rawPin)) {
+        return fail(400, "PIN kasir wajib 4-6 digit angka");
+      }
+      if (!getTokenSecret()) return fail(500, "Konfigurasi keamanan server belum lengkap");
+
+      return withLock(function () {
+        const rows = readRows(ss, "CashierPins");
+        const nowIso = new Date().toISOString();
+        if (existingPinId) {
+          const idx = rows.findIndex(function (r) {
+            return String(r.pin_id || "") === existingPinId;
+          });
+          if (idx < 0) return fail(404, "PIN kasir tidak ditemukan");
+          const prevOutlet = String(rows[idx].outlet_id || "").trim().toLowerCase();
+          rows[idx].outlet_id = outletId;
+          rows[idx].staff_name = staffName;
+          if (body.is_active !== undefined) {
+            rows[idx].is_active = toBool(body.is_active, true);
+          }
+          if (rawPin) {
+            const nextSalt = randomHex(16);
+            rows[idx].pin_salt = nextSalt;
+            rows[idx].pin_hash = hashCashierPin(rawPin, nextSalt, outletId);
+          } else if (prevOutlet !== outletId) {
+            return fail(400, "Masukkan PIN baru saat memindahkan staf ke cabang lain");
+          }
+          rows[idx].updated_at = nowIso;
+          writeAllRows(ss, "CashierPins", rows);
+          if (rawPin || !toBool(rows[idx].is_active, false)) {
+            revokeSessionsByPinId(ss, existingPinId);
+          }
+          appendAudit(ss, adminSess.email, "UPDATE", "CashierPins:" + existingPinId, "SUCCESS", outletId + " / " + staffName);
+          return ok({ item: sanitizeCashierPin(rows[idx]) });
+        }
+
+        const salt = randomHex(16);
+        const pinHash = hashCashierPin(rawPin, salt, outletId);
+        const isActive = body.is_active !== undefined ? toBool(body.is_active, true) : true;
+        const item = {
+          pin_id: uniqueId("PIN"),
+          outlet_id: outletId,
+          staff_name: staffName,
+          pin_hash: pinHash,
+          pin_salt: salt,
+          is_active: isActive,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+        rows.unshift(item);
+        writeAllRows(ss, "CashierPins", rows);
+        appendAudit(ss, adminSess.email, "CREATE", "CashierPins:" + item.pin_id, "SUCCESS", outletId + " / " + staffName);
+        return ok({ item: sanitizeCashierPin(item) });
+      });
+    }
+
+    if (endpoint.indexOf("/admin/cashier-pins/") === 0) {
+      if (!isOwner) return fail(403, "Akses ditolak");
+      const pinId = safeDecodeSegment(endpoint.slice("/admin/cashier-pins/".length));
+      if (!pinId) return fail(400, "ID PIN tidak valid");
+
+      if (method === "PUT") {
+        return withLock(function () {
+          const rows = readRows(ss, "CashierPins");
+          const idx = rows.findIndex(function (r) {
+            return String(r.pin_id || "") === pinId;
+          });
+          if (idx < 0) return fail(404, "PIN kasir tidak ditemukan");
+
+          let mustRevoke = false;
+          if (body.staff_name !== undefined) {
+            const sn = String(body.staff_name || "").trim().slice(0, 80);
+            if (sn.length < 2) return fail(400, "Nama staf kasir minimal 2 karakter");
+            rows[idx].staff_name = sn;
+          }
+          if (body.is_active !== undefined) {
+            const nextActive = toBool(body.is_active, false);
+            rows[idx].is_active = nextActive;
+            if (!nextActive) mustRevoke = true;
+          }
+          if (body.pin !== undefined && String(body.pin || "").trim() !== "") {
+            const newPin = String(body.pin).trim();
+            if (!/^\d{4,6}$/.test(newPin)) return fail(400, "PIN kasir wajib 4-6 digit angka");
+            const nextSalt = randomHex(16);
+            rows[idx].pin_salt = nextSalt;
+            rows[idx].pin_hash = hashCashierPin(newPin, nextSalt, rows[idx].outlet_id);
+            mustRevoke = true;
+          }
+          rows[idx].updated_at = new Date().toISOString();
+          writeAllRows(ss, "CashierPins", rows);
+          if (mustRevoke) {
+            revokeSessionsByPinId(ss, pinId);
+          } else if (toBool(rows[idx].is_active, false)) {
+            CacheService.getScriptCache().remove("revoked_pin_" + pinId);
+          }
+          appendAudit(
+            ss,
+            adminSess.email,
+            "UPDATE",
+            "CashierPins:" + pinId,
+            "SUCCESS",
+            "is_active=" + String(rows[idx].is_active)
+          );
+          return ok({ item: sanitizeCashierPin(rows[idx]) });
+        });
+      }
+
+      if (method === "DELETE") {
+        return withLock(function () {
+          const rows = readRows(ss, "CashierPins");
+          const idx = rows.findIndex(function (r) {
+            return String(r.pin_id || "") === pinId;
+          });
+          if (idx < 0) return fail(404, "PIN kasir tidak ditemukan");
+          rows.splice(idx, 1);
+          writeAllRows(ss, "CashierPins", rows);
+          revokeSessionsByPinId(ss, pinId);
+          appendAudit(ss, adminSess.email, "DELETE", "CashierPins:" + pinId, "SUCCESS", pinId);
+          return ok({});
+        });
+      }
+    }
+
     /* ---- Owner Backup (Owner Only) ---- */
 
     if (endpoint === "/backup" && method === "GET") {
       if (!isOwner) return fail(403, "Akses ditolak");
       const dump = {};
       const sheetNames = Object.keys(SHEET_SCHEMAS).filter(function (name) {
-        return name !== "Sessions";
+        return name !== "Sessions" && name !== "CashierPins";
       });
       const cachedVouchers = readRows(ss, "Vouchers");
       const backupVoucherIndex = buildVoucherIndex(cachedVouchers);

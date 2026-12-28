@@ -325,6 +325,12 @@ async function main() {
   );
   assert.equal(annRes.ok, true);
 
+  // Open all default outlets in QA harness so storefront checkout verifies open-outlet flow
+  for (const outletId of ['colomadu', 'kartasura', 'baturan']) {
+    const openRes = gas.callApi(`/outlets/${outletId}/open`, 'POST', {}, ownerLogin.token);
+    assert.equal(openRes.ok, true);
+  }
+
   const { server, port } = await startQaServer(gas, apiCallLog);
   const baseUrl = `http://127.0.0.1:${port}/lessfile`;
 

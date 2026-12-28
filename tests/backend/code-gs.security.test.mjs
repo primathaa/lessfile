@@ -1243,10 +1243,13 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
       "Announcements",
       "Vouchers",
       "VoucherRedemptions",
+      "OutletOps",
       "Settings",
       "AuditLog",
     ];
-    assert.equal(Object.keys(backup.dump).length, 10);
+    assert.equal(Object.keys(backup.dump).length, 11);
+    assert.equal(backup.dump.Sessions, undefined, "Sessions must never be exported in /backup");
+    assert.equal(backup.dump.CashierPins, undefined, "CashierPins must never be exported in /backup");
     for (const name of expectedSheets) {
       assert.ok(Array.isArray(backup.dump[name]), `Backup must contain sheet ${name}`);
     }
@@ -1260,12 +1263,12 @@ describe("Phase 1 Backend Hardening — Checklist A", () => {
     assert.equal(dumpedAnn.voucher_status, dumpedVoucher.status);
     assert.equal(dumpedAnn.max_uses, dumpedVoucher.max_uses);
 
-    // AuditLog latest entry must dynamically say "Export backup 10 sheet"
+    // AuditLog latest entry must dynamically say "Export backup 11 sheet"
     const audit = env.callApi("/audit", "GET", {}, adminToken);
     assert.equal(audit.code, 200);
     const latestBackupAudit = audit.items.find((row) => row.action === "BACKUP");
     assert.ok(latestBackupAudit, "Backup audit log entry must exist");
-    assert.equal(latestBackupAudit.details, "Export backup 10 sheet");
+    assert.equal(latestBackupAudit.details, "Export backup 11 sheet");
   });
 
   it("Tahap 2 Security: session 5-per-account cap, admin eviction immunity, zombie prevention, TOKEN_SECRET 500, split-item >20, guest phone privacy", () => {

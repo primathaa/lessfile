@@ -43,6 +43,16 @@ export interface TransactionItem {
   branch: string;
   items: OrderLineItem[];
   stock_restored?: boolean;
+  order_status?: OrderLifecycleStatus;
+  confirm_deadline?: string;
+  confirm_extended_count?: number;
+  confirmed_at?: string;
+  confirmed_by?: string;
+  cooking_at?: string;
+  ready_at?: string;
+  completed_at?: string;
+  cancelled_at?: string;
+  cancel_reason?: string;
 }
 
 export interface ScheduleItem {
@@ -209,4 +219,91 @@ export interface ParsedBusinessProfile {
     linktreeUrl: string;
   };
   summary: string;
+}
+
+/* ========================== POS & Outlet Operations Types ========================== */
+
+export type OutletOperationalStatus = 'open' | 'preparing' | 'closed' | 'holiday';
+
+export type OrderLifecycleStatus =
+  | 'pending_confirmation'
+  | 'confirmed'
+  | 'cooking'
+  | 'ready'
+  | 'completed'
+  | 'cancelled'
+  | 'expired';
+
+export interface PublicOutletStatus {
+  outlet_id: string;
+  name: string;
+  effective_status: OutletOperationalStatus;
+  open_time: string;
+  close_time: string;
+  session_open_until: string;
+  opened_at: string;
+  opened_by: string;
+  is_holiday: boolean;
+  holiday_reason: string;
+  holiday_date: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface OpenOutletSummary {
+  outlet_id: string;
+  name: string;
+  open_time: string;
+  close_time: string;
+  session_open_until: string;
+}
+
+export interface OutletNotOpenMeta {
+  error_code: 'OUTLET_NOT_OPEN';
+  outlet_id: string;
+  outlet_status: OutletOperationalStatus;
+  holiday_reason: string;
+  open_outlets: OpenOutletSummary[];
+}
+
+export interface CashierSession {
+  role: 'cashier';
+  outlet_id: string;
+  outlet_name: string;
+  staff_name: string;
+  pin_id: string;
+  expires_at: string;
+}
+
+export interface CashierLoginResponse {
+  token: string;
+  expires_at: string;
+  session: CashierSession;
+}
+
+export interface CashierMeResponse {
+  session: CashierSession;
+  outlet_status: PublicOutletStatus | null;
+  server_time: string;
+}
+
+export interface CashierPollResponse {
+  unchanged: boolean;
+  version: string;
+  server_time: string;
+  outlet_status: PublicOutletStatus | null;
+  pending_confirmation?: TransactionItem[];
+  active?: TransactionItem[];
+  recent_completed?: TransactionItem[];
+  recent_cancelled?: TransactionItem[];
+}
+
+export interface CashierPinItem {
+  pin_id: string;
+  outlet_id: string;
+  outlet_name: string;
+  staff_name: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
 }

@@ -1,5 +1,6 @@
 import React, {
   createContext,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -63,7 +64,6 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
         } else {
           clearAdminSessionLocal();
         }
-        setSessionState(null);
         const query =
           reason === 'idle'
             ? '?reason=idle'
@@ -73,6 +73,9 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
                 ? '?reason=password_changed'
                 : '';
         navigate(`/admin${query}`, { replace: true });
+        startTransition(() => {
+          setSessionState(null);
+        });
       } finally {
         signingOutRef.current = false;
       }
@@ -123,8 +126,10 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     return onApiUnauthorized((scope) => {
       if (scope === 'admin') {
         clearAdminSessionLocal();
-        setSessionState(null);
         navigate('/admin?reason=expired', { replace: true });
+        startTransition(() => {
+          setSessionState(null);
+        });
       }
     });
   }, [navigate]);

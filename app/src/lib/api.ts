@@ -17,7 +17,7 @@ export interface ApiRequestOptions {
   token?: string | null;
   body?: Record<string, unknown>;
   timeoutMs?: number;
-  authScope?: 'admin' | 'member' | 'public';
+  authScope?: 'admin' | 'member' | 'cashier' | 'public';
   skipRetry?: boolean;
 }
 
@@ -29,7 +29,7 @@ let apiUrlOverride: string | null = null;
 let rateLimitOverrideMs: number | null = null;
 let retryScaleOverride: number | null = null;
 
-type UnauthorizedListener = (scope: 'admin' | 'member') => void;
+type UnauthorizedListener = (scope: 'admin' | 'member' | 'cashier') => void;
 const unauthorizedListeners = new Set<UnauthorizedListener>();
 
 export function onApiUnauthorized(listener: UnauthorizedListener): () => void {
@@ -109,7 +109,8 @@ function isAuthLoginEndpoint(endpoint: string): boolean {
   return (
     endpoint === '/auth/login' ||
     endpoint === '/auth/user/login' ||
-    endpoint === '/auth/user/google'
+    endpoint === '/auth/user/google' ||
+    endpoint === '/cashier/login'
   );
 }
 
