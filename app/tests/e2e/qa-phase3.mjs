@@ -128,6 +128,7 @@ async function startQaServer(gasEnv, apiCallLog) {
     let relPath = pathname.slice('/lessfile'.length);
     if (!relPath || relPath === '/') relPath = '/index.html';
     if (relPath === '/admin' || relPath === '/admin/') relPath = '/admin/index.html';
+    if (relPath === '/kasir' || relPath === '/kasir/') relPath = '/kasir/index.html';
 
     const safeRel = normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, '');
     const candidate = join(distDir, safeRel);

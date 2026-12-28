@@ -22,6 +22,7 @@ export default defineConfig({
       input: {
         main: resolve(rootDir, 'index.html'),
         admin: resolve(rootDir, 'admin/index.html'),
+        kasir: resolve(rootDir, 'kasir/index.html'),
       },
       output: {
         manualChunks(id) {

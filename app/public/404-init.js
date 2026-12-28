@@ -18,6 +18,8 @@
 
   if (pathname.indexOf('/lessfile/admin') === 0) {
     window.location.replace('/lessfile/admin/');
+  } else if (pathname.indexOf('/lessfile/kasir') === 0) {
+    window.location.replace('/lessfile/kasir/');
   } else {
     window.location.replace('/lessfile/');
   }
