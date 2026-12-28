@@ -15,7 +15,14 @@ import {
   Trash2,
   User,
 } from 'lucide-react';
+import {
+  OrderLifecycleTracker,
+  getLifecycleBadgeTone,
+  getLifecycleLabelKey,
+  isOrderLifecycleActive,
+} from '@/components/storefront/OrderLifecycleTracker';
 import { StorefrontShell } from '@/components/storefront/StorefrontShell';
+import { getOrderLifecycleStatus } from '@/lib/pos-receipt';
 import {
   Badge,
   Button,
@@ -1240,6 +1247,7 @@ export function MemberHistoryPage() {
   const { t, locale } = useI18n();
   const navigate = useNavigate();
   const { memberToken } = useRequireMemberAuth();
+  const { settings } = useStorefrontData();
   const [statusFilter, setStatusFilter] = useState<'ALL' | TransactionStatus>('ALL');
   const filterStripRef = useRef<HTMLDivElement | null>(null);
 
@@ -1274,6 +1282,28 @@ export function MemberHistoryPage() {
   );
 
   const orders = useMemo(() => historyQuery.data ?? [], [historyQuery.data]);
+  const activeLiveOrders = useMemo(
+    () => orders.filter((o) => isOrderLifecycleActive(o)),
+    [orders],
+  );
+  const hasActiveLiveOrders = activeLiveOrders.length > 0;
+
+  // Lightweight 7s polling ONLY when member has at least one active order
+  useEffect(() => {
+    if (!memberToken || !hasActiveLiveOrders) return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void historyQuery.refresh(true);
+    }, 7000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [hasActiveLiveOrders, historyQuery, memberToken]);
+
+  const handleActiveOrderUpdated = (updated: TransactionItem) => {
+    historyQuery.mutate(orders.map((o) => (o.id === updated.id ? updated : o)));
+  };
+
   const filtered = useMemo(
     () =>
       statusFilter === 'ALL'
@@ -1321,7 +1351,14 @@ export function MemberHistoryPage() {
       {
         key: 'status',
         header: t('history.colStatus'),
-        render: (row) => <Badge tone={statusTone(row.status)}>{row.status}</Badge>,
+        render: (row) => {
+          const lc = getOrderLifecycleStatus(row);
+          return (
+            <Badge tone={row.order_status ? getLifecycleBadgeTone(lc) : statusTone(row.status)}>
+              {row.order_status ? t(getLifecycleLabelKey(lc)) : row.status}
+            </Badge>
+          );
+        },
       },
     ],
     [locale, t],
@@ -1337,6 +1374,39 @@ export function MemberHistoryPage() {
         <p className="text-[13px] m-0" style={{ color: 'var(--color-text-secondary)' }}>
           {t('history.subtitle')}
         </p>
+
+        {activeLiveOrders.length > 0 ? (
+          <div className="flex flex-col gap-3">
+            {activeLiveOrders.slice(0, 3).map((ord) => {
+              const lc = getOrderLifecycleStatus(ord);
+              return (
+                <Card key={ord.id} elevated className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="min-w-0">
+                      <div className="font-mono text-[13px] font-extrabold">{ord.id}</div>
+                      <div
+                        className="text-[12px] truncate"
+                        style={{ color: 'var(--color-text-secondary)' }}
+                      >
+                        {ord.branch || '—'} · {formatIdr(ord.amount)}
+                      </div>
+                    </div>
+                    <Badge tone={getLifecycleBadgeTone(lc)}>
+                      {t(getLifecycleLabelKey(lc))}
+                    </Badge>
+                  </div>
+                  <OrderLifecycleTracker
+                    order={ord}
+                    memberToken={memberToken}
+                    branchWhatsapp={settings.whatsapp_admin}
+                    isLivePolling
+                    onOrderUpdated={handleActiveOrderUpdated}
+                  />
+                </Card>
+              );
+            })}
+          </div>
+        ) : null}
 
         <div
           ref={filterStripRef}
@@ -1394,25 +1464,38 @@ export function MemberHistoryPage() {
             columns={columns}
             rows={filtered}
             getRowKey={(r) => r.id}
-            renderMobileCard={(row) => (
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[12px] font-bold">{row.id}</span>
-                  <Badge tone={statusTone(row.status)}>{row.status}</Badge>
+            renderMobileCard={(row) => {
+              const lc = getOrderLifecycleStatus(row);
+              return (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[12px] font-bold">{row.id}</span>
+                    <Badge tone={row.order_status ? getLifecycleBadgeTone(lc) : statusTone(row.status)}>
+                      {row.order_status ? t(getLifecycleLabelKey(lc)) : row.status}
+                    </Badge>
+                  </div>
+                  <div className="text-[13px] font-medium break-words">
+                    {row.items && row.items.length > 0
+                      ? row.items.map((it) => `${it.qty}x ${it.name}`).join(', ')
+                      : row.description}
+                  </div>
+                  {row.cancel_reason ? (
+                    <div
+                      className="text-[12px] font-semibold"
+                      style={{ color: 'var(--color-error)' }}
+                    >
+                      {t('pos.orderCancelReasonLabel')}: {row.cancel_reason}
+                    </div>
+                  ) : null}
+                  <div className="flex items-center justify-between gap-2 text-[12px]" style={{ color: 'var(--color-text-secondary)' }}>
+                    <span className="ax-tabular">{formatJakartaDateTime(row.timestamp, locale)}</span>
+                    <span className="ax-tabular text-[14px] font-extrabold" style={{ color: 'var(--color-text-accent)' }}>
+                      {formatIdr(row.amount)}
+                    </span>
+                  </div>
                 </div>
-                <div className="text-[13px] font-medium break-words">
-                  {row.items && row.items.length > 0
-                    ? row.items.map((it) => `${it.qty}x ${it.name}`).join(', ')
-                    : row.description}
-                </div>
-                <div className="flex items-center justify-between gap-2 text-[12px]" style={{ color: 'var(--color-text-secondary)' }}>
-                  <span className="ax-tabular">{formatJakartaDateTime(row.timestamp, locale)}</span>
-                  <span className="ax-tabular text-[14px] font-extrabold" style={{ color: 'var(--color-text-accent)' }}>
-                    {formatIdr(row.amount)}
-                  </span>
-                </div>
-              </div>
-            )}
+              );
+            }}
           />
         )}
       </div>

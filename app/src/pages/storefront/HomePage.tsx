@@ -26,8 +26,13 @@ import {
   Pill,
   Skeleton,
   Stepper,
+  useToast,
 } from '@/components/ui';
 import { MobileProductDetailSheet } from '@/components/storefront/MobileProductDetailSheet';
+import {
+  OutletClosedBanner,
+  OutletStatusBadge,
+} from '@/components/storefront/OutletStatusWidgets';
 import { StorefrontShell } from '@/components/storefront/StorefrontShell';
 import { useCartStore } from '@/lib/cart-store';
 import {
@@ -651,6 +656,7 @@ function MobileMenuListCard({
 
 export function HomePage() {
   const { t, tc } = useI18n();
+  const { pushToast } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -661,6 +667,12 @@ export function HomePage() {
     staticError,
     reloadStatic,
     settings,
+    outletsStatus,
+    selectedBranch,
+    setSelectedBranch,
+    activeOutletStatus,
+    openOutlets,
+    getOutletStatusForBranch,
   } = useStorefrontData();
 
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -1087,6 +1099,18 @@ export function HomePage() {
 
         {/* Catalog Section */}
         <section id="catalog-section" className="flex flex-col gap-3.5 md:gap-4 min-w-0 scroll-mt-32">
+          {activeOutletStatus && activeOutletStatus.effective_status !== 'open' ? (
+            <OutletClosedBanner
+              outlet={activeOutletStatus}
+              openOutlets={openOutlets}
+              allOutlets={outletsStatus}
+              onSwitchBranch={(nextBranch) => {
+                setSelectedBranch(nextBranch);
+                pushToast(t('pos.outletSwitchedToast', { branch: nextBranch }), 'success');
+              }}
+            />
+          ) : null}
+
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
             <div>
               <div
@@ -1370,41 +1394,95 @@ export function HomePage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {business.branches.map((br) => (
-                <Card key={br.number} className="flex flex-col justify-between gap-3">
-                  <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <Badge tone="secondary">{t('branches.branchLabel', { num: br.number })}</Badge>
-                      <Store className="w-4 h-4" style={{ color: 'var(--color-text-secondary)' }} aria-hidden="true" />
+              {business.branches.map((br) => {
+                const liveOutlet = getOutletStatusForBranch(br.name);
+                const isSelectedBranch = selectedBranch === br.name;
+                return (
+                  <Card
+                    key={br.number}
+                    className="flex flex-col justify-between gap-3"
+                    style={
+                      isSelectedBranch
+                        ? { border: '1.5px solid var(--color-accent)' }
+                        : undefined
+                    }
+                  >
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <Badge tone="secondary">{t('branches.branchLabel', { num: br.number })}</Badge>
+                        {liveOutlet ? (
+                          <OutletStatusBadge outlet={liveOutlet} />
+                        ) : (
+                          <Store
+                            className="w-4 h-4"
+                            style={{ color: 'var(--color-text-secondary)' }}
+                            aria-hidden="true"
+                          />
+                        )}
+                      </div>
+                      <h3 className="text-[16px] font-bold m-0">{br.name}</h3>
+                      {liveOutlet?.effective_status === 'holiday' && liveOutlet.holiday_reason ? (
+                        <p
+                          className="text-[12px] font-semibold m-0"
+                          style={{ color: 'var(--color-error)' }}
+                        >
+                          {t('pos.outletHolidayReason', { reason: liveOutlet.holiday_reason })}
+                        </p>
+                      ) : liveOutlet?.effective_status === 'preparing' ? (
+                        <p
+                          className="text-[12px] font-medium m-0"
+                          style={{ color: 'var(--color-warning)' }}
+                        >
+                          {t('pos.outletPreparingSchedule', {
+                            open: liveOutlet.open_time,
+                            close: liveOutlet.close_time,
+                          })}
+                        </p>
+                      ) : null}
+                      <p
+                        className="text-[13px] m-0 leading-relaxed"
+                        style={{ color: 'var(--color-text-secondary)' }}
+                      >
+                        {br.address}
+                      </p>
                     </div>
-                    <h3 className="text-[16px] font-bold m-0">{br.name}</h3>
-                    <p
-                      className="text-[13px] m-0 leading-relaxed"
-                      style={{ color: 'var(--color-text-secondary)' }}
-                    >
-                      {br.address}
-                    </p>
-                  </div>
-                  {br.mapUrl ? (
-                    <a
-                      href={br.mapUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="no-underline"
-                    >
+                    <div className="flex flex-col gap-2">
                       <Button
-                        variant="outline"
+                        variant={isSelectedBranch ? 'secondary' : 'primary'}
                         size="sm"
                         fullWidth
-                        leftIcon={<MapPin className="w-4 h-4" aria-hidden="true" />}
-                        rightIcon={<ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />}
+                        disabled={isSelectedBranch}
+                        onClick={() => {
+                          setSelectedBranch(br.name);
+                          pushToast(t('pos.outletSwitchedToast', { branch: br.name }), 'success');
+                        }}
                       >
-                        {t('branches.openMap')}
+                        {isSelectedBranch
+                          ? t('pos.outletSelectedBadge')
+                          : t('pos.outletSelectBranchBtn')}
                       </Button>
-                    </a>
-                  ) : null}
-                </Card>
-              ))}
+                      {br.mapUrl ? (
+                        <a
+                          href={br.mapUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="no-underline"
+                        >
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            fullWidth
+                            leftIcon={<MapPin className="w-4 h-4" aria-hidden="true" />}
+                            rightIcon={<ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />}
+                          >
+                            {t('branches.openMap')}
+                          </Button>
+                        </a>
+                      ) : null}
+                    </div>
+                  </Card>
+                );
+              })}
             </div>
           </section>
         ) : null}

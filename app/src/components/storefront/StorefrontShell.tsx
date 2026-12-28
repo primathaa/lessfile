@@ -37,6 +37,7 @@ import { useStorefrontData } from '@/lib/storefront-data';
 import { usePresence } from '@/lib/use-presence';
 import { CartPanelContent } from './CartPanelContent';
 import { NotificationsDrawer } from './NotificationsDrawer';
+import { getOutletDisplayInfo, OutletStatusBadge } from './OutletStatusWidgets';
 
 // Persist last active mobile bottom-nav tab index across route transitions so the
 // sliding pill & directional page slide animate smoothly from the previous tab.
@@ -84,13 +85,16 @@ export function StorefrontShell({
     redeemedVoucherCodes,
     memberToken,
     memberUser,
+    selectedBranch,
+    setSelectedBranch,
+    activeOutletStatus,
+    getOutletStatusForBranch,
   } = useStorefrontData();
   const { totalQty, subtotal, evaluateVoucher } = useCartStore();
 
   const [notifOpen, setNotifOpen] = useState(false);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [branchSheetOpen, setBranchSheetOpen] = useState(false);
-  const [selectedMobileBranch, setSelectedMobileBranch] = useState<string>('');
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
   const [tabletCartOpen, setTabletCartOpen] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -114,19 +118,34 @@ export function StorefrontShell({
     () => isStoreOpenNowWib(settings.open_hours, new Date(nowMs)),
     [settings.open_hours, nowMs],
   );
-  const outletStatus: 'maintenance' | 'open' | 'closed' = isMaintenance
+  const liveDisplayInfo = useMemo(
+    () => (activeOutletStatus ? getOutletDisplayInfo(activeOutletStatus, t) : null),
+    [activeOutletStatus, t],
+  );
+  const outletStatus: 'maintenance' | 'open' | 'preparing' | 'closed' | 'holiday' = isMaintenance
     ? 'maintenance'
-    : isWithinOpenHours
-      ? 'open'
-      : 'closed';
-  const outletBadgeTone =
-    outletStatus === 'open' ? 'success' : outletStatus === 'maintenance' ? 'warning' : 'danger';
-  const outletStatusLabel =
-    outletStatus === 'open'
-      ? t('shell.openNow')
-      : outletStatus === 'maintenance'
-        ? t('maintenance.title')
+    : activeOutletStatus
+      ? activeOutletStatus.effective_status
+      : isWithinOpenHours
+        ? 'open'
+        : 'closed';
+  const outletBadgeTone = isMaintenance
+    ? 'warning'
+    : liveDisplayInfo
+      ? liveDisplayInfo.tone
+      : outletStatus === 'open'
+        ? 'success'
+        : 'danger';
+  const outletStatusLabel = isMaintenance
+    ? t('maintenance.title')
+    : liveDisplayInfo
+      ? liveDisplayInfo.badgeLabel
+      : outletStatus === 'open'
+        ? t('shell.openNow')
         : t('shell.closedNow');
+  const outletHoursDisplay = activeOutletStatus
+    ? `${activeOutletStatus.open_time} – ${activeOutletStatus.close_time} WIB`
+    : settings.open_hours;
 
   const isCatalogHome = location.pathname === '/' || location.pathname === '';
   const isCartRoute = location.pathname.startsWith('/cart');
@@ -210,8 +229,7 @@ export function StorefrontShell({
   );
   const hasUnreadIndicator = hasActiveVoucher || announcements.length > 0;
 
-  const activeBranchDisplay =
-    selectedMobileBranch || memberUser?.branch || t('shell.region');
+  const activeBranchDisplay = selectedBranch || memberUser?.branch || t('shell.region');
 
   const showFloatingCart = totalQty > 0 && !cartSheetOpen && !isCartRoute;
   const floatingCartPresence = usePresence(showFloatingCart, 240);
@@ -336,7 +354,7 @@ export function StorefrontShell({
                     aria-hidden="true"
                     style={{
                       backgroundColor:
-                        outletStatus === 'maintenance'
+                        outletStatus === 'maintenance' || outletStatus === 'preparing'
                           ? 'var(--color-warning)'
                           : 'var(--color-error)',
                     }}
@@ -488,7 +506,7 @@ export function StorefrontShell({
                     aria-hidden="true"
                     style={{
                       backgroundColor:
-                        outletStatus === 'maintenance'
+                        outletStatus === 'maintenance' || outletStatus === 'preparing'
                           ? 'var(--color-warning)'
                           : 'var(--color-error)',
                     }}
@@ -733,17 +751,38 @@ export function StorefrontShell({
                 </span>
               </Badge>
             </div>
-            <div className="flex items-center gap-2 text-[12px] font-semibold">
-              <MapPin className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-text-accent)' }} aria-hidden="true" />
-              <span className="truncate">{t('shell.region')}</span>
-            </div>
+            <button
+              type="button"
+              onClick={() => setBranchSheetOpen(true)}
+              className="ax-pressable flex items-center justify-between gap-2 text-[12px] font-semibold bg-transparent border-0 p-0 text-left cursor-pointer"
+              style={{ color: 'var(--color-text-primary)' }}
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <MapPin
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: 'var(--color-text-accent)' }}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{activeBranchDisplay}</span>
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
+            </button>
             <div
               className="flex items-center gap-2 text-[11px]"
               style={{ color: 'var(--color-text-secondary)' }}
             >
               <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">{settings.open_hours}</span>
+              <span className="truncate">{outletHoursDisplay}</span>
             </div>
+            {activeOutletStatus?.effective_status === 'holiday' &&
+            activeOutletStatus.holiday_reason ? (
+              <div
+                className="text-[11px] font-semibold leading-snug"
+                style={{ color: 'var(--color-error)' }}
+              >
+                {t('pos.outletHolidayReason', { reason: activeOutletStatus.holiday_reason })}
+              </div>
+            ) : null}
             <div
               className="text-[11px] leading-snug pt-2 mt-0.5 border-t border-[var(--color-border-default)]"
               style={{ color: 'var(--color-text-secondary)' }}
@@ -1210,7 +1249,7 @@ export function StorefrontShell({
           >
             <div className="flex items-center gap-2 text-[12px] font-semibold min-w-0">
               <Clock className="w-4 h-4 shrink-0" style={{ color: 'var(--color-text-accent)' }} aria-hidden="true" />
-              <span className="truncate">{settings.open_hours}</span>
+              <span className="truncate">{outletHoursDisplay}</span>
             </div>
             <Badge tone={outletBadgeTone}>{outletStatusLabel}</Badge>
           </div>
@@ -1218,6 +1257,7 @@ export function StorefrontShell({
           <div className="flex flex-col gap-2">
             {(business?.branches ?? []).map((br) => {
               const isSelected = activeBranchDisplay === br.name;
+              const branchLive = getOutletStatusForBranch(br.name);
               return (
                 <div
                   key={br.number}
@@ -1234,12 +1274,12 @@ export function StorefrontShell({
                   <button
                     type="button"
                     onClick={() => {
-                      setSelectedMobileBranch(br.name);
+                      setSelectedBranch(br.name);
                       setBranchSheetOpen(false);
                     }}
                     className="flex-1 min-w-0 text-left bg-transparent border-0 p-0 cursor-pointer min-h-[44px]"
                   >
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <Store className="w-4 h-4 shrink-0" style={{ color: 'var(--color-text-accent)' }} aria-hidden="true" />
                       <span
                         className="text-[14px] font-bold truncate"
@@ -1248,6 +1288,19 @@ export function StorefrontShell({
                         {br.name}
                       </span>
                     </div>
+                    {branchLive ? (
+                      <div className="mt-1.5 flex flex-col gap-1 items-start">
+                        <OutletStatusBadge outlet={branchLive} />
+                        {branchLive.effective_status === 'holiday' && branchLive.holiday_reason ? (
+                          <span
+                            className="text-[11px] font-semibold leading-snug"
+                            style={{ color: 'var(--color-error)' }}
+                          >
+                            {t('pos.outletHolidayReason', { reason: branchLive.holiday_reason })}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
                     <p
                       className="text-[12px] m-0 mt-1 leading-snug"
                       style={{ color: 'var(--color-text-secondary)' }}

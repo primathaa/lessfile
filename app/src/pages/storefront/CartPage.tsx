@@ -13,6 +13,14 @@ import {
 } from 'lucide-react';
 import { AX_DURATION, AX_EASE } from '@/lib/motion-tokens';
 import { VoucherField } from '@/components/VoucherField';
+import {
+  OrderLifecycleTracker,
+  isOrderLifecycleActive,
+} from '@/components/storefront/OrderLifecycleTracker';
+import {
+  OutletClosedBanner,
+  OutletNotOpenRaceModal,
+} from '@/components/storefront/OutletStatusWidgets';
 import { StorefrontShell } from '@/components/storefront/StorefrontShell';
 import {
   Badge,
@@ -40,7 +48,11 @@ import {
 } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
 import { useStorefrontData } from '@/lib/storefront-data';
-import type { TransactionItem } from '@/lib/types';
+import type {
+  OpenOutletSummary,
+  OutletOperationalStatus,
+  TransactionItem,
+} from '@/lib/types';
 import { buildWhatsAppOrderMessage, buildWhatsAppUrl } from '@/lib/whatsapp';
 
 function CheckoutSuccessIcon() {
@@ -116,6 +128,12 @@ export function CartPage() {
     memberUser,
     refreshProducts,
     refreshAnnouncements,
+    outletsStatus,
+    openOutlets,
+    selectedBranch,
+    setSelectedBranch,
+    getOutletStatusForBranch,
+    refreshOutletsStatus,
   } = useStorefrontData();
 
   const {
@@ -138,7 +156,7 @@ export function CartPage() {
     document.title = t('meta.cartTitle');
   }
 
-  const [branch, setBranch] = useState('');
+  const [branch, setBranch] = useState(() => selectedBranch || '');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
@@ -150,11 +168,64 @@ export function CartPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [raceModalState, setRaceModalState] = useState<{
+    open: boolean;
+    branchName: string;
+    outletStatus: OutletOperationalStatus;
+    holidayReason: string;
+    openOutlets: OpenOutletSummary[];
+  } | null>(null);
   const [completedOrder, setCompletedOrder] = useState<{
     tx: TransactionItem;
     waUrl: string | null;
     contactUsed: string;
   } | null>(null);
+
+  // Keep Cart branch synced with storefront selectedBranch when chosen from header/home
+  useEffect(() => {
+    if (selectedBranch) {
+      setBranch((prev) => (prev === selectedBranch ? prev : selectedBranch));
+    }
+  }, [selectedBranch]);
+
+  // Lightweight 7s polling for newly created active order until final status
+  const completedOrderId = completedOrder?.tx.id ?? null;
+  const completedOrderContact = completedOrder?.contactUsed ?? '';
+  const completedOrderActive = completedOrder ? isOrderLifecycleActive(completedOrder.tx) : false;
+
+  useEffect(() => {
+    if (!completedOrderId || !completedOrderContact || !completedOrderActive) return;
+    let cancelled = false;
+    let inFlight = false;
+
+    const timer = window.setInterval(() => {
+      if (inFlight || cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      inFlight = true;
+      void apiRequest<{ item: TransactionItem }>('/transactions/lookup', {
+        method: 'POST',
+        authScope: 'public',
+        body: { id: completedOrderId, contact: completedOrderContact },
+        skipRetry: true,
+      })
+        .then((res) => {
+          if (!cancelled && res.item) {
+            setCompletedOrder((prev) => (prev ? { ...prev, tx: res.item } : prev));
+          }
+        })
+        .catch(() => {
+          // Keep current state on transient lookup errors
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    }, 7000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [completedOrderActive, completedOrderContact, completedOrderId]);
 
   const hydratedMemberRef = useRef(false);
   useEffect(() => {
@@ -208,8 +279,27 @@ export function CartPage() {
     if (business && business.branches.length > 0) {
       return business.branches.map((b) => b.name);
     }
-    return ['Solo Baru / Pabelan', 'UNS / Kentingan', 'Kota Barat / Manahan'];
-  }, [business]);
+    if (outletsStatus.length > 0) {
+      return outletsStatus.map((o) => o.name);
+    }
+    return ['LessFille 1 – Colomadu', 'LessFille 2 – Kartasura', 'LessFille 3 – Baturan'];
+  }, [business, outletsStatus]);
+
+  const selectedOutletStatus = useMemo(
+    () => (branch ? getOutletStatusForBranch(branch) : null),
+    [branch, getOutletStatusForBranch],
+  );
+  const isSelectedBranchNotOpen = Boolean(
+    selectedOutletStatus && selectedOutletStatus.effective_status !== 'open',
+  );
+
+  const handleSwitchBranch = (nextBranch: string) => {
+    setBranch(nextBranch);
+    setSelectedBranch(nextBranch);
+    setSubmitError(null);
+    setFieldErrors((prev) => ({ ...prev, branch: '' }));
+    pushToast(t('pos.outletSwitchedToast', { branch: nextBranch }), 'success');
+  };
 
   const handleSelectSavedAddress = (addrId: string) => {
     setSelectedAddressId(addrId);
@@ -227,6 +317,11 @@ export function CartPage() {
 
     if (isMaintenance) {
       setSubmitError(t('cart.maintenanceBlocked'));
+      return;
+    }
+
+    if (isSelectedBranchNotOpen) {
+      setSubmitError(t('pos.checkoutLockedNotOpen'));
       return;
     }
 
@@ -350,6 +445,31 @@ export function CartPage() {
       if (err instanceof ApiError) {
         setSubmitError(err.message);
         if (err.code === 409) {
+          const details = err.details ?? {};
+          const errorCode =
+            typeof details.error_code === 'string'
+              ? details.error_code
+              : typeof (details.meta as Record<string, unknown> | undefined)?.error_code === 'string'
+                ? String((details.meta as Record<string, unknown>).error_code)
+                : '';
+          if (errorCode === 'OUTLET_NOT_OPEN') {
+            const rawStatus = String(details.outlet_status || 'closed');
+            const parsedStatus: OutletOperationalStatus =
+              rawStatus === 'holiday' || rawStatus === 'preparing' || rawStatus === 'open'
+                ? rawStatus
+                : 'closed';
+            const serverOpenOutlets = Array.isArray(details.open_outlets)
+              ? (details.open_outlets as OpenOutletSummary[])
+              : [];
+            setRaceModalState({
+              open: true,
+              branchName: branch || selectedBranch,
+              outletStatus: parsedStatus,
+              holidayReason: String(details.holiday_reason || ''),
+              openOutlets: serverOpenOutlets,
+            });
+            void refreshOutletsStatus();
+          }
           void refreshProducts();
           void refreshAnnouncements();
         }
@@ -452,6 +572,17 @@ export function CartPage() {
                 </Button>
               </div>
             </div>
+
+            <OrderLifecycleTracker
+              order={completedOrder.tx}
+              contact={completedOrder.contactUsed}
+              memberToken={memberToken}
+              branchWhatsapp={settings.whatsapp_admin}
+              isLivePolling={completedOrderActive}
+              onOrderUpdated={(nextTx) =>
+                setCompletedOrder((prev) => (prev ? { ...prev, tx: nextTx } : prev))
+              }
+            />
 
             <div className="flex items-center gap-2.5 flex-wrap">
               {completedOrder.waUrl ? (
@@ -677,7 +808,10 @@ export function CartPage() {
                       invalid={invalid}
                       value={branch}
                       onChange={(e) => {
-                        setBranch(e.target.value);
+                        const nextVal = e.target.value;
+                        setBranch(nextVal);
+                        if (nextVal) setSelectedBranch(nextVal);
+                        setSubmitError(null);
                         setFieldErrors((prev) => ({ ...prev, branch: '' }));
                       }}
                     >
@@ -834,6 +968,16 @@ export function CartPage() {
                 </div>
 
                 <div className="flex flex-col gap-4 pt-1">
+                  {selectedOutletStatus && isSelectedBranchNotOpen ? (
+                    <OutletClosedBanner
+                      outlet={selectedOutletStatus}
+                      openOutlets={openOutlets}
+                      allOutlets={outletsStatus}
+                      onSwitchBranch={handleSwitchBranch}
+                      compact
+                    />
+                  ) : null}
+
                   {submitError || isMaintenance ? (
                     <div
                       role="alert"
@@ -855,10 +999,14 @@ export function CartPage() {
                     size="lg"
                     fullWidth
                     loading={submitting}
-                    disabled={isMaintenance}
+                    disabled={isMaintenance || isSelectedBranchNotOpen}
                     leftIcon={<MessageCircle className="w-4 h-4" aria-hidden="true" />}
                   >
-                    {submitting ? t('cart.submittingOrder') : t('cart.sendWhatsApp')}
+                    {submitting
+                      ? t('cart.submittingOrder')
+                      : isSelectedBranchNotOpen
+                        ? t('pos.checkoutLockedNotOpen')
+                        : t('cart.sendWhatsApp')}
                   </Button>
 
                   <p
@@ -873,6 +1021,18 @@ export function CartPage() {
           </div>
         ) : null}
       </div>
+
+      {raceModalState ? (
+        <OutletNotOpenRaceModal
+          open={raceModalState.open}
+          branchName={raceModalState.branchName}
+          outletStatus={raceModalState.outletStatus}
+          holidayReason={raceModalState.holidayReason}
+          openOutlets={raceModalState.openOutlets}
+          onClose={() => setRaceModalState(null)}
+          onSwitchBranch={handleSwitchBranch}
+        />
+      ) : null}
     </StorefrontShell>
   );
 }

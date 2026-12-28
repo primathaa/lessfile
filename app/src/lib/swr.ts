@@ -9,6 +9,7 @@ export interface SwrPolicy {
 export const SWR_POLICIES = {
   products: { freshMs: 45_000, staleMs: 300_000, persistPublicSessionStorage: true },
   settings: { freshMs: 60_000, staleMs: 300_000, persistPublicSessionStorage: true },
+  outletsStatus: { freshMs: 20_000, staleMs: 180_000, persistPublicSessionStorage: true },
   announcementsGuest: { freshMs: 30_000, staleMs: 180_000, persistPublicSessionStorage: true },
   announcementsMember: { freshMs: 30_000, staleMs: 180_000, persistPublicSessionStorage: false },
   adminProducts: { freshMs: 45_000, staleMs: 300_000, persistPublicSessionStorage: false },

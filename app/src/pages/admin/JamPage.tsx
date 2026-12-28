@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { AlertTriangle, CalendarClock, Pencil, Plus, Trash2 } from 'lucide-react';
+import React, { Suspense, useMemo, useState } from 'react';
+import { AlertTriangle, CalendarClock, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -17,6 +17,8 @@ import {
   useToast,
   type TableColumn,
 } from '@/components/ui';
+
+const AdminKasirOpsTab = React.lazy(() => import('@/components/admin/AdminKasirOpsTab'));
 import { useAdminAuth } from '@/lib/admin-auth-context';
 import { ApiError, apiRequest } from '@/lib/api';
 import { formatJakartaDate, todayJakartaYmd } from '@/lib/format';
@@ -62,6 +64,7 @@ export default function JamPage() {
     SWR_POLICIES.adminSchedules,
   );
 
+  const [activeTab, setActiveTab] = useState<'shift' | 'kasir'>('shift');
   const [selectedDate, setSelectedDate] = useState('');
   const [branchFilter, setBranchFilter] = useState('ALL');
 
@@ -341,19 +344,60 @@ export default function JamPage() {
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      <div className="flex items-start justify-between gap-3 flex-wrap">
-        <p className="text-[13px] m-0" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('admin.jam.subtitle')}
-        </p>
+      {/* Mode Switcher: Shift Schedule | Lazy-Loaded Kasir & Operasional */}
+      <div
+        role="tablist"
+        aria-label={t('admin.jam.title')}
+        className="flex items-center gap-2 flex-wrap"
+      >
         <Button
+          role="tab"
+          aria-selected={activeTab === 'shift'}
           size="sm"
-          variant="primary"
-          leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
-          onClick={openAdd}
+          variant={activeTab === 'shift' ? 'primary' : 'outline'}
+          leftIcon={<CalendarClock className="w-4 h-4" aria-hidden="true" />}
+          onClick={() => setActiveTab('shift')}
         >
-          {t('admin.jam.addBtn')}
+          {t('pos.adminTabShift')}
+        </Button>
+        <Button
+          role="tab"
+          aria-selected={activeTab === 'kasir'}
+          size="sm"
+          variant={activeTab === 'kasir' ? 'primary' : 'outline'}
+          leftIcon={<KeyRound className="w-4 h-4" aria-hidden="true" />}
+          onClick={() => setActiveTab('kasir')}
+        >
+          {t('pos.adminTabKasirOps')}
         </Button>
       </div>
+
+      {activeTab === 'kasir' ? (
+        <Suspense
+          fallback={
+            <div className="flex flex-col gap-3">
+              <Skeleton className="h-[140px] w-full" />
+              <Skeleton className="h-[220px] w-full" />
+            </div>
+          }
+        >
+          <AdminKasirOpsTab />
+        </Suspense>
+      ) : (
+        <>
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <p className="text-[13px] m-0" style={{ color: 'var(--color-text-secondary)' }}>
+              {t('admin.jam.subtitle')}
+            </p>
+            <Button
+              size="sm"
+              variant="primary"
+              leftIcon={<Plus className="w-4 h-4" aria-hidden="true" />}
+              onClick={openAdd}
+            >
+              {t('admin.jam.addBtn')}
+            </Button>
+          </div>
 
       {/* Stacked <1280px so 960px calendar spans comfortable full width; 340px + 1fr >=1280px (D-08) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
@@ -624,6 +668,8 @@ export default function JamPage() {
             : ''}
         </p>
       </Dialog>
+        </>
+      )}
     </div>
   );
 }

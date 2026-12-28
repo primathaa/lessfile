@@ -1,21 +1,24 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AlertCircle, PackageSearch, Search } from 'lucide-react';
+import {
+  OrderLifecycleTracker,
+  getLifecycleBadgeTone,
+  getLifecycleLabelKey,
+  isOrderLifecycleActive,
+} from '@/components/storefront/OrderLifecycleTracker';
 import { StorefrontShell } from '@/components/storefront/StorefrontShell';
 import { Badge, Button, Card, EmptyState, Field, Input } from '@/components/ui';
 import { ApiError, apiRequest } from '@/lib/api';
 import { formatIdr, formatJakartaDateTime } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
-import type { TransactionItem, TransactionStatus } from '@/lib/types';
-
-function statusBadgeTone(status: TransactionStatus): 'warning' | 'success' | 'danger' {
-  if (status === 'Selesai') return 'success';
-  if (status === 'Batal') return 'danger';
-  return 'warning';
-}
+import { getOrderLifecycleStatus } from '@/lib/pos-receipt';
+import { useStorefrontData } from '@/lib/storefront-data';
+import type { TransactionItem } from '@/lib/types';
 
 export function TrackOrderPage() {
   const { t, tc, locale } = useI18n();
+  const { settings, memberToken } = useStorefrontData();
   const [searchParams] = useSearchParams();
 
   if (typeof document !== 'undefined') {
@@ -27,6 +30,74 @@ export function TrackOrderPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<TransactionItem | null>(null);
+  const [activeLookup, setActiveLookup] = useState<{ id: string; contact: string } | null>(null);
+  const autoLookedUpRef = useRef(false);
+
+  const performLookup = useCallback(
+    async (cleanId: string, cleanContact: string, silent = false) => {
+      if (!silent) {
+        setError(null);
+        setLoading(true);
+      }
+      try {
+        const res = await apiRequest<{ item: TransactionItem }>('/transactions/lookup', {
+          method: 'POST',
+          authScope: 'public',
+          body: {
+            id: cleanId,
+            contact: cleanContact,
+          },
+          skipRetry: silent,
+        });
+        setResult(res.item);
+        setActiveLookup({ id: cleanId, contact: cleanContact });
+      } catch (err) {
+        if (!silent) {
+          setResult(null);
+          setActiveLookup(null);
+          if (err instanceof ApiError) {
+            setError(err.message);
+          } else {
+            setError(t('common.networkError'));
+          }
+        }
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [t],
+  );
+
+  // Auto-lookup on mount if deep-linked with ?id=...&contact=...
+  useEffect(() => {
+    if (autoLookedUpRef.current) return;
+    const initId = (searchParams.get('id') ?? '').trim();
+    const initContact = (searchParams.get('contact') ?? '').trim();
+    if (initId && initContact) {
+      autoLookedUpRef.current = true;
+      void performLookup(initId, initContact, false);
+    }
+  }, [performLookup, searchParams]);
+
+  // Lightweight 7s polling ONLY while displayed order is active (pending/confirmed/cooking/ready)
+  const isResultActive = result ? isOrderLifecycleActive(result) : false;
+  useEffect(() => {
+    if (!activeLookup || !isResultActive) return;
+    let inFlight = false;
+    const timer = window.setInterval(() => {
+      if (inFlight) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      inFlight = true;
+      void performLookup(activeLookup.id, activeLookup.contact, true).finally(() => {
+        inFlight = false;
+      });
+    }, 7000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [activeLookup, isResultActive, performLookup]);
 
   const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -37,29 +108,10 @@ export function TrackOrderPage() {
       setError(t('track.validationRequired'));
       return;
     }
-
-    setLoading(true);
-    try {
-      const res = await apiRequest<{ item: TransactionItem }>('/transactions/lookup', {
-        method: 'POST',
-        authScope: 'public',
-        body: {
-          id: cleanId,
-          contact: cleanContact,
-        },
-      });
-      setResult(res.item);
-    } catch (err) {
-      setResult(null);
-      if (err instanceof ApiError) {
-        setError(err.message);
-      } else {
-        setError(t('common.networkError'));
-      }
-    } finally {
-      setLoading(false);
-    }
+    await performLookup(cleanId, cleanContact, false);
   };
+
+  const resultLifecycle = result ? getOrderLifecycleStatus(result) : null;
 
   return (
     <StorefrontShell>
@@ -143,8 +195,19 @@ export function TrackOrderPage() {
                   {result.id}
                 </div>
               </div>
-              <Badge tone={statusBadgeTone(result.status)}>{result.status}</Badge>
+              <Badge tone={resultLifecycle ? getLifecycleBadgeTone(resultLifecycle) : 'warning'}>
+                {resultLifecycle ? t(getLifecycleLabelKey(resultLifecycle)) : result.status}
+              </Badge>
             </div>
+
+            <OrderLifecycleTracker
+              order={result}
+              contact={activeLookup?.contact || contact}
+              memberToken={memberToken}
+              branchWhatsapp={settings.whatsapp_admin}
+              isLivePolling={isResultActive}
+              onOrderUpdated={(nextTx) => setResult(nextTx)}
+            />
 
             <div
               className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-[var(--radius-element)] text-[13px]"

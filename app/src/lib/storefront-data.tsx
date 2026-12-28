@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, apiRequest, getConfiguredApiUrl, onApiUnauthorized } from './api';
 import {
   clearMemberSessionLocal,
@@ -12,6 +12,9 @@ import {
   resolveVoucherStatus,
 } from './format';
 import { parseBusinessTxt, parseMenuTxt } from './menu-parser';
+import { getPublicOutletsStatus } from './pos-api';
+import { POS_BRANCH_DIRECTORY } from './pos-receipt';
+import { resolveOutletId } from './pos-schedule';
 import { SWR_POLICIES, invalidateSwrKey, useSwrQuery } from './swr';
 import type {
   AnnouncementItem,
@@ -20,6 +23,7 @@ import type {
   ParsedMenuCategory,
   ParsedMenuItem,
   ProductItem,
+  PublicOutletStatus,
   PublicSettings,
 } from './types';
 
@@ -51,6 +55,38 @@ export interface StorefrontDataContextValue {
   memberLoading: boolean;
   refreshMemberProfile: () => Promise<void>;
   setMemberUserOptimistic: (user: MemberUser) => void;
+  outletsStatus: PublicOutletStatus[];
+  outletsLoaded: boolean;
+  refreshOutletsStatus: () => Promise<void>;
+  selectedBranch: string;
+  setSelectedBranch: (branchNameOrId: string) => void;
+  activeOutletStatus: PublicOutletStatus | null;
+  openOutlets: PublicOutletStatus[];
+  getOutletStatusForBranch: (branchNameOrId: string) => PublicOutletStatus | null;
+}
+
+const SELECTED_BRANCH_STORAGE_KEY = 'lessfile.selected_branch';
+
+function readStoredBranch(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.localStorage.getItem(SELECTED_BRANCH_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeStoredBranch(branchName: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (branchName) {
+      window.localStorage.setItem(SELECTED_BRANCH_STORAGE_KEY, branchName);
+    } else {
+      window.localStorage.removeItem(SELECTED_BRANCH_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
@@ -115,6 +151,8 @@ export function StorefrontDataProvider({ children }: { children: React.ReactNode
   const [redeemedList, setRedeemedList] = useState<string[]>(() =>
     readRedeemedVoucherCodes(readMemberSession()?.token ?? null),
   );
+  const [selectedBranchState, setSelectedBranchState] = useState<string>(readStoredBranch);
+  const lastOutletVisibilityRefreshRef = useRef<number>(0);
 
   useEffect(() => {
     setRedeemedList(readRedeemedVoucherCodes(memberToken));
@@ -194,6 +232,15 @@ export function StorefrontDataProvider({ children }: { children: React.ReactNode
       };
     },
     SWR_POLICIES.settings,
+  );
+
+  const outletsQuery = useSwrQuery<PublicOutletStatus[]>(
+    hasApi ? 'outlets:status' : null,
+    async () => {
+      const res = await getPublicOutletsStatus();
+      return Array.isArray(res.outlets) ? res.outlets : [];
+    },
+    SWR_POLICIES.outletsStatus,
   );
 
   const announcementsKey = hasApi
@@ -447,6 +494,94 @@ export function StorefrontDataProvider({ children }: { children: React.ReactNode
     [memberProfileQuery],
   );
 
+  const outletsStatus = useMemo(
+    () => (Array.isArray(outletsQuery.data) ? outletsQuery.data : []),
+    [outletsQuery.data],
+  );
+  const outletsLoaded = outletsQuery.data !== undefined;
+
+  const refreshOutletsStatus = useCallback(async () => {
+    if (!hasApi) return;
+    await outletsQuery.refresh(true);
+  }, [hasApi, outletsQuery]);
+
+  // Gently refresh live outlet status when window regains visibility (throttled >= 15s)
+  useEffect(() => {
+    if (!hasApi || typeof document === 'undefined') return;
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastOutletVisibilityRefreshRef.current < 15_000) return;
+      lastOutletVisibilityRefreshRef.current = now;
+      void outletsQuery.refresh(true);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [hasApi, outletsQuery]);
+
+  const defaultBranchName = useMemo(() => {
+    if (memberProfileQuery.data?.branch) return memberProfileQuery.data.branch;
+    if (business && business.branches.length > 0) return business.branches[0].name;
+    if (outletsStatus.length > 0) {
+      const openHit = outletsStatus.find((o) => o.effective_status === 'open');
+      return openHit?.name || outletsStatus[0].name;
+    }
+    return POS_BRANCH_DIRECTORY[0].name;
+  }, [business, memberProfileQuery.data?.branch, outletsStatus]);
+
+  const selectedBranch = selectedBranchState || defaultBranchName;
+
+  const setSelectedBranch = useCallback(
+    (branchNameOrId: string) => {
+      const trimmed = String(branchNameOrId || '').trim();
+      if (!trimmed) return;
+      const resolvedId = resolveOutletId(trimmed);
+      const matchedFromBiz = business?.branches.find(
+        (b) => resolveOutletId(b.name) === resolvedId || b.name === trimmed,
+      );
+      const matchedFromOutlets = outletsStatus.find(
+        (o) => o.outlet_id === resolvedId || o.name === trimmed,
+      );
+      const canonicalName = matchedFromBiz?.name || matchedFromOutlets?.name || trimmed;
+      setSelectedBranchState(canonicalName);
+      writeStoredBranch(canonicalName);
+      if (hasApi) {
+        void outletsQuery.refresh(true);
+      }
+    },
+    [business?.branches, hasApi, outletsQuery, outletsStatus],
+  );
+
+  const getOutletStatusForBranch = useCallback(
+    (branchNameOrId: string): PublicOutletStatus | null => {
+      if (outletsStatus.length === 0) return null;
+      const clean = String(branchNameOrId || '').trim().toLowerCase();
+      if (!clean) return null;
+      const resolvedId = resolveOutletId(branchNameOrId);
+      return (
+        outletsStatus.find(
+          (o) =>
+            (resolvedId && o.outlet_id.toLowerCase() === resolvedId) ||
+            o.outlet_id.toLowerCase() === clean ||
+            o.name.toLowerCase() === clean,
+        ) ?? null
+      );
+    },
+    [outletsStatus],
+  );
+
+  const activeOutletStatus = useMemo(
+    () => getOutletStatusForBranch(selectedBranch),
+    [getOutletStatusForBranch, selectedBranch],
+  );
+
+  const openOutlets = useMemo(
+    () => outletsStatus.filter((o) => o.effective_status === 'open'),
+    [outletsStatus],
+  );
+
   const value = useMemo<StorefrontDataContextValue>(
     () => ({
       categories,
@@ -467,6 +602,14 @@ export function StorefrontDataProvider({ children }: { children: React.ReactNode
       memberLoading: Boolean(memberToken) && memberProfileQuery.isLoading,
       refreshMemberProfile,
       setMemberUserOptimistic,
+      outletsStatus,
+      outletsLoaded,
+      refreshOutletsStatus,
+      selectedBranch,
+      setSelectedBranch,
+      activeOutletStatus,
+      openOutlets,
+      getOutletStatusForBranch,
     }),
     [
       categories,
@@ -487,6 +630,14 @@ export function StorefrontDataProvider({ children }: { children: React.ReactNode
       memberProfileQuery.isLoading,
       refreshMemberProfile,
       setMemberUserOptimistic,
+      outletsStatus,
+      outletsLoaded,
+      refreshOutletsStatus,
+      selectedBranch,
+      setSelectedBranch,
+      activeOutletStatus,
+      openOutlets,
+      getOutletStatusForBranch,
     ],
   );
 
