@@ -886,7 +886,7 @@ export function CashierPage({ pollIntervalMs = DEFAULT_POLL_INTERVAL_MS }: Cashi
             {/* Locale & Theme */}
             <div className="hidden md:flex items-center gap-1.5">
               <SegmentedControl<Locale>
-                ariaLabel={t('common.language')}
+                ariaLabel={t('lang.label')}
                 value={locale}
                 onChange={setLocale}
                 options={[
@@ -896,7 +896,7 @@ export function CashierPage({ pollIntervalMs = DEFAULT_POLL_INTERVAL_MS }: Cashi
               />
             </div>
             <IconButton
-              aria-label={theme === 'Dark' ? t('common.lightMode') : t('common.darkMode')}
+              aria-label={theme === 'Dark' ? t('theme.light') : t('theme.dark')}
               variant="outline"
               onClick={toggleTheme}
             >

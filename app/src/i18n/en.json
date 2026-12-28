@@ -13,6 +13,7 @@
   "common": {
     "skipToContent": "Skip to main content",
     "loading": "Loading data",
+    "refresh": "Refresh",
     "retry": "Try Again",
     "save": "Save",
     "saving": "Saving",

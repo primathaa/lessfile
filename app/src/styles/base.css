@@ -1080,11 +1080,14 @@ body {
   padding: 16px;
 }
 
-/* Thermal 58mm / 80mm print isolation */
+.ax-pos-print-portal {
+  display: none;
+}
+
+/* Thermal 58mm / 80mm & PDF print isolation via body-level portal */
 @media print {
   @page {
-    size: 80mm auto;
-    margin: 2mm;
+    margin: 4mm;
   }
 
   html,
@@ -1094,33 +1097,53 @@ body {
     margin: 0 !important;
     padding: 0 !important;
     width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
     overflow: visible !important;
   }
 
-  body * {
-    visibility: hidden !important;
+  body > :not(.ax-pos-print-portal) {
+    display: none !important;
   }
 
-  .ax-pos-receipt-print-area,
-  .ax-pos-receipt-print-area * {
-    visibility: visible !important;
-    color: #000000 !important;
-    background: transparent !important;
+  .ax-pos-print-portal {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
     box-shadow: none !important;
   }
 
   .ax-pos-receipt-print-area {
-    position: fixed !important;
-    top: 0 !important;
-    left: 0 !important;
+    position: static !important;
+    display: block !important;
     width: 100% !important;
     max-width: 76mm !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
     margin: 0 !important;
-    padding: 3mm 2mm !important;
+    padding: 2mm !important;
     border: none !important;
-    font-size: 11px !important;
-    line-height: 1.35 !important;
+    box-shadow: none !important;
     background: #ffffff !important;
+    color: #000000 !important;
+    font-family: var(--font-mono) !important;
+    font-size: 11px !important;
+    line-height: 1.4 !important;
+  }
+
+  .ax-pos-receipt-print-area * {
+    color: #000000 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    overflow: visible !important;
   }
 
   .ax-pos-no-print {

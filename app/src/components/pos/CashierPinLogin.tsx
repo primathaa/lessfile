@@ -106,7 +106,7 @@ export function CashierPinLogin({
 
           <div className="flex items-center gap-1.5 shrink-0">
             <SegmentedControl<Locale>
-              ariaLabel={t('common.language')}
+              ariaLabel={t('lang.label')}
               value={locale}
               onChange={setLocale}
               options={[
@@ -115,7 +115,7 @@ export function CashierPinLogin({
               ]}
             />
             <IconButton
-              aria-label={theme === 'Dark' ? t('common.lightMode') : t('common.darkMode')}
+              aria-label={theme === 'Dark' ? t('theme.light') : t('theme.dark')}
               variant="outline"
               onClick={toggleTheme}
             >

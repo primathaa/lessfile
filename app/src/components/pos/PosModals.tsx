@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   CalendarOff,
@@ -761,6 +762,132 @@ export function IncomingOrderPopup({
 
 /* ========================== 5. Digital Receipt Modal (WA + Thermal Print) ========================== */
 
+interface ReceiptPaperContentProps {
+  order: TransactionItem;
+  branchName: string;
+  branchAddress: string;
+  orderType: 'Dine-In' | 'Take-Away';
+  customerNote: string;
+  lifecycle: ReturnType<typeof getOrderLifecycleStatus>;
+  subtotal: number;
+}
+
+function ReceiptPaperContent({
+  order,
+  branchName,
+  branchAddress,
+  orderType,
+  customerNote,
+  lifecycle,
+  subtotal,
+}: ReceiptPaperContentProps) {
+  const { t, locale } = useI18n();
+
+  return (
+    <div className="flex flex-col gap-2 text-[12px]">
+      <div
+        className="text-center flex flex-col gap-0.5 pb-2"
+        style={{ borderBottom: '1px dashed var(--color-border-default)' }}
+      >
+        <div className="text-[15px] font-extrabold tracking-wide">
+          CHICKEN LESSFILLE SOLO
+        </div>
+        <div className="font-bold">{branchName}</div>
+        <div className="text-[11px] leading-snug" style={{ color: 'var(--color-text-secondary)' }}>
+          {branchAddress}
+        </div>
+      </div>
+
+      <div
+        className="flex flex-col gap-1 py-1.5"
+        style={{ borderBottom: '1px dashed var(--color-border-default)' }}
+      >
+        <div className="flex justify-between gap-2">
+          <span>{t('pos.receiptOrderNo')}</span>
+          <span className="font-bold ax-tabular text-right">{order.id}</span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span>{t('pos.receiptTime')}</span>
+          <span className="ax-tabular text-right">{formatJakartaDateTime(order.timestamp, locale)}</span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span>{t('pos.receiptCustomer')}</span>
+          <span className="font-bold text-right">{order.user_name || '-'}</span>
+        </div>
+        {order.user_phone ? (
+          <div className="flex justify-between gap-2">
+            <span>{t('pos.receiptPhone')}</span>
+            <span className="ax-tabular text-right">{order.user_phone}</span>
+          </div>
+        ) : null}
+        <div className="flex justify-between gap-2">
+          <span>{t('pos.receiptType')}</span>
+          <span className="font-semibold text-right">{orderType}</span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span>{t('pos.receiptStatus')}</span>
+          <span className="font-bold text-right">{formatReceiptStatusLabel(lifecycle, locale)}</span>
+        </div>
+      </div>
+
+      <div
+        className="flex flex-col gap-1.5 py-1.5"
+        style={{ borderBottom: '1px dashed var(--color-border-default)' }}
+      >
+        {(order.items ?? []).length > 0 ? (
+          order.items.map((item, idx) => (
+            <div key={`${item.code}-${idx}`} className="flex justify-between gap-2">
+              <span className="min-w-0 break-words">
+                {item.qty}x {item.name}
+                {item.variant ? ` (${item.variant})` : ''}
+                {item.upgrade ? ` ${t('pos.orderUpgradeTag')}` : ''}
+              </span>
+              <span className="ax-tabular shrink-0">{formatIdr(item.line_total)}</span>
+            </div>
+          ))
+        ) : (
+          <div>{order.description || '—'}</div>
+        )}
+        {customerNote ? (
+          <div className="pt-1 text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
+            {t('pos.receiptNote')}: {customerNote}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="flex flex-col gap-1 pt-1">
+        <div className="flex justify-between gap-2">
+          <span>{t('pos.receiptSubtotal')}</span>
+          <span className="ax-tabular">{formatIdr(subtotal)}</span>
+        </div>
+        {order.discount_idr > 0 ? (
+          <div className="flex justify-between gap-2">
+            <span>
+              {t('pos.receiptDiscount')}
+              {order.voucher_code ? ` (${order.voucher_code})` : ''}
+            </span>
+            <span className="ax-tabular">-{formatIdr(order.discount_idr)}</span>
+          </div>
+        ) : null}
+        <div className="flex justify-between gap-2 text-[14px] font-extrabold pt-1">
+          <span>{t('pos.receiptTotal')}</span>
+          <span className="ax-tabular">{formatIdr(order.amount)}</span>
+        </div>
+      </div>
+
+      <div
+        className="text-center text-[11px] pt-2 mt-1"
+        style={{
+          borderTop: '1px dashed var(--color-border-default)',
+          color: 'var(--color-text-secondary)',
+        }}
+      >
+        {t('pos.receiptFooter')}
+      </div>
+    </div>
+  );
+}
+
 export interface DigitalReceiptModalProps {
   order: TransactionItem | null;
   branchName: string;
@@ -802,157 +929,99 @@ export function DigitalReceiptModal({
     }
   };
 
+  const printPortal =
+    order && meta && typeof document !== 'undefined'
+      ? createPortal(
+          <div className="ax-pos-print-portal" aria-hidden="true">
+            <div className="ax-pos-receipt-print-area">
+              <ReceiptPaperContent
+                order={order}
+                branchName={branchInfo.name}
+                branchAddress={branchInfo.address}
+                orderType={meta.orderType}
+                customerNote={meta.customerNote}
+                lifecycle={lifecycle}
+                subtotal={subtotal}
+              />
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
+
   return (
-    <Dialog
-      open={Boolean(order)}
-      onClose={onClose}
-      title={t('pos.receiptModalTitle')}
-      description={t('pos.receiptModalDesc')}
-      closeLabel={t('common.close')}
-      maxWidthClass="max-w-md"
-    >
-      {order && meta ? (
-        <div className="flex flex-col gap-4">
-          {/* Printable Thermal Receipt Area (58mm / 80mm) */}
-          <div className="ax-pos-receipt-paper ax-pos-receipt-print-area flex flex-col gap-2 text-[12px]">
-            <div className="text-center flex flex-col gap-0.5 pb-2" style={{ borderBottom: '1px dashed var(--color-border-default)' }}>
-              <div className="text-[15px] font-extrabold tracking-wide">
-                CHICKEN LESSFILLE SOLO
-              </div>
-              <div className="font-bold">{branchInfo.name}</div>
-              <div className="text-[11px] leading-snug" style={{ color: 'var(--color-text-secondary)' }}>
-                {branchInfo.address}
-              </div>
+    <>
+      <Dialog
+        open={Boolean(order)}
+        onClose={onClose}
+        title={t('pos.receiptModalTitle')}
+        description={t('pos.receiptModalDesc')}
+        closeLabel={t('common.close')}
+        maxWidthClass="max-w-md"
+      >
+        {order && meta ? (
+          <div className="flex flex-col gap-4">
+            {/* On-screen Digital Receipt Preview */}
+            <div className="ax-pos-receipt-paper">
+              <ReceiptPaperContent
+                order={order}
+                branchName={branchInfo.name}
+                branchAddress={branchInfo.address}
+                orderType={meta.orderType}
+                customerNote={meta.customerNote}
+                lifecycle={lifecycle}
+                subtotal={subtotal}
+              />
             </div>
 
-            <div className="flex flex-col gap-1 py-1.5" style={{ borderBottom: '1px dashed var(--color-border-default)' }}>
-              <div className="flex justify-between gap-2">
-                <span>{t('pos.receiptOrderNo')}</span>
-                <span className="font-bold ax-tabular">{order.id}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span>{t('pos.receiptTime')}</span>
-                <span className="ax-tabular">{formatJakartaDateTime(order.timestamp, locale)}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span>{t('pos.receiptCustomer')}</span>
-                <span className="font-bold text-right">{order.user_name || '-'}</span>
-              </div>
-              {order.user_phone ? (
-                <div className="flex justify-between gap-2">
-                  <span>{t('pos.receiptPhone')}</span>
-                  <span className="ax-tabular">{order.user_phone}</span>
-                </div>
-              ) : null}
-              <div className="flex justify-between gap-2">
-                <span>{t('pos.receiptType')}</span>
-                <span className="font-semibold">{meta.orderType}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span>{t('pos.receiptStatus')}</span>
-                <span className="font-bold">{formatReceiptStatusLabel(lifecycle, locale)}</span>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-1.5 py-1.5" style={{ borderBottom: '1px dashed var(--color-border-default)' }}>
-              {(order.items ?? []).length > 0 ? (
-                order.items.map((item, idx) => (
-                  <div key={`${item.code}-${idx}`} className="flex justify-between gap-2">
-                    <span className="min-w-0 break-words">
-                      {item.qty}x {item.name}
-                      {item.variant ? ` (${item.variant})` : ''}
-                      {item.upgrade ? ` ${t('pos.orderUpgradeTag')}` : ''}
-                    </span>
-                    <span className="ax-tabular shrink-0">{formatIdr(item.line_total)}</span>
-                  </div>
-                ))
-              ) : (
-                <div>{order.description || '—'}</div>
-              )}
-              {meta.customerNote ? (
-                <div className="pt-1 text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
-                  {t('pos.receiptNote')}: {meta.customerNote}
-                </div>
-              ) : null}
-            </div>
-
-            <div className="flex flex-col gap-1 pt-1">
-              <div className="flex justify-between gap-2">
-                <span>{t('pos.receiptSubtotal')}</span>
-                <span className="ax-tabular">{formatIdr(subtotal)}</span>
-              </div>
-              {order.discount_idr > 0 ? (
-                <div className="flex justify-between gap-2">
-                  <span>
-                    {t('pos.receiptDiscount')}
-                    {order.voucher_code ? ` (${order.voucher_code})` : ''}
-                  </span>
-                  <span className="ax-tabular">-{formatIdr(order.discount_idr)}</span>
-                </div>
-              ) : null}
-              <div className="flex justify-between gap-2 text-[14px] font-extrabold pt-1">
-                <span>{t('pos.receiptTotal')}</span>
-                <span className="ax-tabular">{formatIdr(order.amount)}</span>
-              </div>
-            </div>
-
-            <div
-              className="text-center text-[11px] pt-2 mt-1"
-              style={{
-                borderTop: '1px dashed var(--color-border-default)',
-                color: 'var(--color-text-secondary)',
-              }}
-            >
-              {t('pos.receiptFooter')}
-            </div>
-          </div>
-
-          {!waUrl ? (
-            <p className="text-[12px] m-0" style={{ color: 'var(--color-text-secondary)' }}>
-              {t('pos.receiptNoPhoneNote')}
-            </p>
-          ) : null}
-
-          <div className="ax-pos-no-print flex flex-col gap-2">
-            {waUrl ? (
-              <a
-                href={waUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="ax-pressable inline-flex items-center justify-center gap-2 min-h-[46px] px-4 rounded-[var(--radius-element)] font-bold text-[14px] no-underline"
-                style={{
-                  backgroundColor: 'var(--color-accent)',
-                  color: 'var(--color-on-accent)',
-                }}
-              >
-                <ExternalLink className="w-4 h-4" aria-hidden="true" />
-                <span>{t('pos.receiptSendWaBtn')}</span>
-              </a>
+            {!waUrl ? (
+              <p className="text-[12px] m-0" style={{ color: 'var(--color-text-secondary)' }}>
+                {t('pos.receiptNoPhoneNote')}
+              </p>
             ) : null}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <Button
-                variant={waUrl ? 'outline' : 'primary'}
-                size="md"
-                fullWidth
-                leftIcon={<Copy className="w-4 h-4" aria-hidden="true" />}
-                onClick={() => void handleCopyReceipt()}
-              >
-                {t('pos.receiptCopyBtn')}
-              </Button>
-              <Button
-                variant="outline"
-                size="md"
-                fullWidth
-                leftIcon={<Printer className="w-4 h-4" aria-hidden="true" />}
-                onClick={handlePrint}
-              >
-                {t('pos.receiptPrintBtn')}
-              </Button>
+            <div className="ax-pos-no-print flex flex-col gap-2">
+              {waUrl ? (
+                <a
+                  href={waUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ax-pressable inline-flex items-center justify-center gap-2 min-h-[46px] px-4 rounded-[var(--radius-element)] font-bold text-[14px] no-underline"
+                  style={{
+                    backgroundColor: 'var(--color-accent)',
+                    color: 'var(--color-on-accent)',
+                  }}
+                >
+                  <ExternalLink className="w-4 h-4" aria-hidden="true" />
+                  <span>{t('pos.receiptSendWaBtn')}</span>
+                </a>
+              ) : null}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Button
+                  variant={waUrl ? 'outline' : 'primary'}
+                  size="md"
+                  fullWidth
+                  leftIcon={<Copy className="w-4 h-4" aria-hidden="true" />}
+                  onClick={() => void handleCopyReceipt()}
+                >
+                  {t('pos.receiptCopyBtn')}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="md"
+                  fullWidth
+                  leftIcon={<Printer className="w-4 h-4" aria-hidden="true" />}
+                  onClick={handlePrint}
+                >
+                  {t('pos.receiptPrintBtn')}
+                </Button>
+              </div>
             </div>
           </div>
-        </div>
-      ) : null}
-    </Dialog>
+        ) : null}
+      </Dialog>
+      {printPortal}
+    </>
   );
 }

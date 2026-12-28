@@ -13,6 +13,7 @@
   "common": {
     "skipToContent": "Lewati ke konten utama",
     "loading": "Memuat data",
+    "refresh": "Muat Ulang",
     "retry": "Coba Lagi",
     "save": "Simpan",
     "saving": "Menyimpan",

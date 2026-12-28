@@ -420,12 +420,22 @@ describe('Cashier POS UI (Tahap 2)', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Mulai Masak \/ Proses/i })).toBeTruthy();
     });
-    // Also verify Digital Receipt modal from an active card
+    // Verify refresh button uses translated label ("Muat Ulang"), never raw "common.refresh"
+    expect(screen.getByRole('button', { name: /Muat Ulang/i })).toBeTruthy();
+    expect(screen.queryByText('common.refresh')).toBeNull();
+
+    // Also verify Digital Receipt modal from an active card + body-level print portal
     fireEvent.click(screen.getByRole('button', { name: /Struk Digital/i }));
     await waitFor(() => {
-      expect(screen.getByText('CHICKEN LESSFILLE SOLO')).toBeTruthy();
+      expect(screen.getAllByText('CHICKEN LESSFILLE SOLO').length).toBeGreaterThan(0);
     });
-    expect(screen.getByText(/Ruko Harlin, Jl. Adi Sumarmo No.C2/i)).toBeTruthy();
+    expect(screen.getAllByText(/Ruko Harlin, Jl. Adi Sumarmo No.C2/i).length).toBeGreaterThan(0);
+    const printPortal = document.body.querySelector('.ax-pos-print-portal .ax-pos-receipt-print-area');
+    expect(printPortal).not.toBeNull();
+    expect(printPortal?.textContent).toContain('TX-20261228-AB12CD');
+    expect(printPortal?.textContent).toContain('Magma Burger');
+    expect(printPortal?.textContent).toContain('Rp 24.000');
+    expect(printPortal?.textContent).toContain('Terima kasih sudah memesan');
     const waLink = screen.getByRole('link', { name: /Kirim via WhatsApp/i }) as HTMLAnchorElement;
     expect(waLink.href).toMatch(/^https:\/\/wa\.me\/628123456789\?text=/);
     expect(decodeURIComponent(waLink.href)).toContain('TX-20261228-AB12CD');
