@@ -236,9 +236,9 @@ async function main() {
     const adminHrefCount = await page.locator('a[href*="admin"]').count();
     assert.equal(adminHrefCount, 0, 'Storefront must not expose any link to /admin');
 
-    // Verify 46 menu items rendered (37 grid cards + 9 dense addon rows)
+    // Verify 46 official SKUs grouped into 22 unified grid cards + 9 dense addon rows
     const menuCardsCount = await page.locator('#catalog-section article').count();
-    assert.equal(menuCardsCount, 37, 'Expected 37 standard menu cards across 4 main categories');
+    assert.equal(menuCardsCount, 22, 'Expected 22 unified menu cards across 4 main categories');
 
     // B-03: Burger upgrade buttons exist ONLY on the 4 Burger cards
     const cardUpgradeCount = await page

@@ -33,6 +33,7 @@ import {
 import { useCartStore } from '@/lib/cart-store';
 import { formatIdr, isStoreOpenNowWib } from '@/lib/format';
 import { useI18n, type Locale } from '@/lib/i18n';
+import { groupMenuVariants } from '@/lib/menu-variants';
 import { useStorefrontData } from '@/lib/storefront-data';
 import { usePresence } from '@/lib/use-presence';
 import { CartPanelContent } from './CartPanelContent';
@@ -230,6 +231,14 @@ export function StorefrontShell({
   const hasUnreadIndicator = hasActiveVoucher || announcements.length > 0;
 
   const activeBranchDisplay = selectedBranch || memberUser?.branch || t('shell.region');
+
+  const groupedCountByCategory = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const cat of categories) {
+      map.set(cat.key, groupMenuVariants(cat.items).length);
+    }
+    return map;
+  }, [categories]);
 
   const showFloatingCart = totalQty > 0 && !cartSheetOpen && !isCartRoute;
   const floatingCartPresence = usePresence(showFloatingCart, 240);
@@ -655,7 +664,9 @@ export function StorefrontShell({
                     }
                   >
                     <span className="truncate">{tc(cat.title)}</span>
-                    <span className="ax-tabular text-[11px] opacity-80">{cat.items.length}</span>
+                    <span className="ax-tabular text-[11px] opacity-80">
+                      {groupedCountByCategory.get(cat.key) ?? cat.items.length}
+                    </span>
                   </button>
                 );
               })}

@@ -44,20 +44,59 @@ interface ExtractedVariantMeta {
   variantLabel: string;
 }
 
-function extractVariantMeta(item: CatalogMenuItem): ExtractedVariantMeta {
-  const rawName = String(item.name || '').trim();
-  const rawVariant = String(item.variant || '').trim();
-  const rawGroup = String(item.groupName || '').trim();
+function isGenericVariantPlaceholder(raw: string): boolean {
+  const clean = String(raw || '').trim().toLowerCase();
+  return (
+    clean === '' ||
+    clean === 'regular' ||
+    clean === 'reguler' ||
+    clean === 'standard' ||
+    clean === 'standar' ||
+    clean === 'normal' ||
+    clean === 'plain' ||
+    clean === 'default' ||
+    clean === '-'
+  );
+}
 
-  // Case 1: Standalone "Original" & "Spicy" pairs within a category (including "Original / Spicy")
+function canonicalVariantLabel(raw: string, fallbackKind: VariantKind): string {
+  const kind = normalizeVariantKind(raw);
+  if (kind === 'spicy') return 'Spicy';
+  if (kind === 'original') return 'Original';
+  if (fallbackKind === 'spicy') return 'Spicy';
+  if (fallbackKind === 'original') return 'Original';
+  return raw.trim();
+}
+
+function extractVariantMeta(item: CatalogMenuItem): ExtractedVariantMeta {
+  const rawName = String(item.name || '').replace(/\s+/g, ' ').trim();
+  const rawVariant = String(item.variant || '').replace(/\s+/g, ' ').trim();
+  const rawGroup = String(item.groupName || '').replace(/\s+/g, ' ').trim();
+
   const lowerName = rawName.toLowerCase();
   const lowerGroup = rawGroup.toLowerCase();
+  const nameKind = normalizeVariantKind(rawName);
+  const variantKind = normalizeVariantKind(rawVariant);
+
+  // Pattern B: Plain/Regular "Original" & "Spicy" pairs within a category
+  // Handles both static txt (variant="") and Google Sheets CSV (variant="Regular") as well as "Original / Spicy"
+  const isPlainPair =
+    lowerName === 'original' ||
+    lowerName === 'spicy' ||
+    lowerName === 'pedas' ||
+    lowerName === 'original / spicy' ||
+    lowerGroup === 'original / spicy';
+
   if (
-    lowerGroup === 'original / spicy' ||
-    ((lowerName === 'original' || lowerName === 'spicy') &&
-      (!rawVariant || rawVariant.toLowerCase() === lowerName))
+    isPlainPair &&
+    (isGenericVariantPlaceholder(rawVariant) ||
+      variantKind === 'original' ||
+      variantKind === 'spicy')
   ) {
-    const label = rawVariant || (lowerName === 'spicy' ? 'Spicy' : 'Original');
+    const label =
+      variantKind !== 'other'
+        ? canonicalVariantLabel(rawVariant, variantKind)
+        : canonicalVariantLabel(rawName, nameKind);
     return {
       groupSlug: 'original-spicy',
       baseName: 'Original / Spicy',
@@ -65,8 +104,33 @@ function extractVariantMeta(item: CatalogMenuItem): ExtractedVariantMeta {
     };
   }
 
-  // Case 2: Explicit variant field (e.g. Brown Cheesy + Original / Spicy, Nashville + Spicy)
-  if (rawVariant) {
+  // Pattern A (explicit Original / Spicy variant field): e.g. Hot Magma + Original / Spicy, Honey + Original / Spicy
+  if (variantKind === 'original' || variantKind === 'spicy') {
+    const strippedName = rawName
+      .replace(/(?:\s*[-–—(]\s*|\s+)(?:Original|Spicy|Pedas)\s*\)?$/i, '')
+      .trim();
+    const cleanBase = strippedName.length >= 2 ? strippedName : rawName;
+    return {
+      groupSlug: cleanBase.toLowerCase(),
+      baseName: cleanBase,
+      variantLabel: canonicalVariantLabel(rawVariant, variantKind),
+    };
+  }
+
+  // Pattern A (variant keyword embedded in name, even when Sheets variant field is empty or "Regular")
+  const suffixMatch = /^(.*?)(?:\s*[-–—(]\s*|\s+)(Original|Spicy|Pedas)\s*\)?$/i.exec(rawName);
+  if (suffixMatch && suffixMatch[1].trim().length >= 2) {
+    const base = suffixMatch[1].trim();
+    const matchedKind = normalizeVariantKind(suffixMatch[2]);
+    return {
+      groupSlug: base.toLowerCase(),
+      baseName: base,
+      variantLabel: canonicalVariantLabel(suffixMatch[2], matchedKind),
+    };
+  }
+
+  // Other non-generic custom variant label (if added via Admin)
+  if (rawVariant && !isGenericVariantPlaceholder(rawVariant)) {
     return {
       groupSlug: rawName.toLowerCase(),
       baseName: rawName,
@@ -74,19 +138,7 @@ function extractVariantMeta(item: CatalogMenuItem): ExtractedVariantMeta {
     };
   }
 
-  // Case 3: Variant keyword embedded at end of name (e.g. "Brown Cheesy Spicy", "Mentai (Original)")
-  const suffixMatch = /^(.*?)(?:\s*[-–—(]\s*|\s+)(Original|Spicy)\s*\)?$/i.exec(rawName);
-  if (suffixMatch && suffixMatch[1].trim().length >= 2) {
-    const base = suffixMatch[1].trim();
-    const matchedVar = suffixMatch[2].toLowerCase() === 'spicy' ? 'Spicy' : 'Original';
-    return {
-      groupSlug: base.toLowerCase(),
-      baseName: base,
-      variantLabel: matchedVar,
-    };
-  }
-
-  // Case 4: Single item without variants
+  // Single item without variants (ignore generic "Regular" placeholder badge)
   return {
     groupSlug: `single:${item.code}`,
     baseName: rawName,

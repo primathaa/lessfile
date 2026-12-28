@@ -245,6 +245,8 @@ function MenuGridCard({
 
   return (
     <article
+      data-testid="desktop-menu-card"
+      data-group-key={group.groupKey}
       className="flex flex-col justify-between p-2.5 sm:p-3 rounded-[var(--radius-container)] min-w-0"
       style={{
         backgroundColor: 'var(--color-bg-card)',
@@ -570,6 +572,8 @@ function MobileMenuListCard({
   return (
     <div
       role="listitem"
+      data-testid="mobile-menu-card"
+      data-group-key={group.groupKey}
       className={`ax-mobile-tap-card ${shouldStagger ? 'ax-stagger-item' : ''} flex flex-col gap-2 p-2.5 rounded-2xl min-w-0`}
       style={{
         backgroundColor: 'var(--color-bg-card)',
@@ -1057,8 +1061,8 @@ export function HomePage() {
   }, [activeCategory, groupedCategories, normalizedQuery, tc]);
 
   const visualMobileCategories = useMemo(
-    () => categories.filter((c) => c.items.length > 0).slice(0, 4),
-    [categories],
+    () => groupedCategories.filter((c) => c.groups.length > 0).slice(0, 4),
+    [groupedCategories],
   );
 
   const categoryStartIndex = useMemo(() => {
@@ -1198,7 +1202,7 @@ export function HomePage() {
 
             <div className="grid grid-cols-2 gap-3">
               {visualMobileCategories.map((cat, idx) => {
-                const thumbItem = cat.items[0];
+                const thumbItem = cat.groups[0]?.variants[0]?.item ?? cat.items[0];
                 const isSelected = activeCategory === cat.key;
                 const staggerStyle = { '--ax-stagger-i': idx } as CSSProperties;
                 return (
@@ -1236,7 +1240,7 @@ export function HomePage() {
                           color: '#ffffff',
                         }}
                       >
-                        {cat.items.length}
+                        {cat.groups.length}
                       </span>
                     </div>
                     <div className="px-2.5 py-2 min-w-0">
@@ -1414,8 +1418,8 @@ export function HomePage() {
                           boxShadow: 'var(--shadow-low)',
                         }}
                       >
-                        {cat.items.map((item) => (
-                          <DenseAddonRow key={item.code} item={item} />
+                        {cat.groups.map((grp) => (
+                          <DenseAddonRow key={grp.groupKey} item={grp.variants[0].item} />
                         ))}
                       </div>
                     ) : (
