@@ -34,6 +34,7 @@ import {
   OutletStatusBadge,
 } from '@/components/storefront/OutletStatusWidgets';
 import { StorefrontShell } from '@/components/storefront/StorefrontShell';
+import { VariantBadge, VariantSwitcher } from '@/components/storefront/VariantSwitcher';
 import { useCartStore } from '@/lib/cart-store';
 import {
   UPGRADE_COMBO_PRICE_IDR,
@@ -42,7 +43,18 @@ import {
   menuImageSrc,
 } from '@/lib/format-helpers';
 import { useI18n } from '@/lib/i18n';
+import {
+  detectSearchVariantPreference,
+  getDefaultVariantCode,
+  groupMenuVariants,
+  matchesMenuGroupSearch,
+  type MenuVariantGroup,
+} from '@/lib/menu-variants';
 import { useStorefrontData, type CatalogCategory, type CatalogMenuItem } from '@/lib/storefront-data';
+
+interface GroupedCatalogCategory extends CatalogCategory {
+  groups: MenuVariantGroup[];
+}
 
 function CategoryPillBar({
   categories,
@@ -50,7 +62,7 @@ function CategoryPillBar({
   totalItemsCount,
   onSelectCategory,
 }: {
-  categories: CatalogCategory[];
+  categories: GroupedCatalogCategory[];
   activeCategory: string;
   totalItemsCount: number;
   onSelectCategory: (key: string) => void;
@@ -134,7 +146,7 @@ function CategoryPillBar({
             <Pill
               key={cat.key}
               active={activeCategory === cat.key}
-              count={cat.items.length}
+              count={cat.groups.length}
               indicatorLayoutId="storefront-active-category-pill"
               className="ax-mobile-tap-card"
               onClick={() => onSelectCategory(cat.key)}
@@ -185,24 +197,49 @@ function CategoryPillBar({
 }
 
 function MenuGridCard({
-  item,
+  group,
+  selectedVariantCode,
+  onSelectVariant,
   priorityImage,
 }: {
-  item: CatalogMenuItem;
+  group: MenuVariantGroup;
+  selectedVariantCode: string;
+  onSelectVariant: (groupKey: string, code: string) => void;
   priorityImage: boolean;
 }) {
   const { t, tc } = useI18n();
   const { items: cartItems, addItem, setItemQty, removeItem } = useCartStore();
   const [wantUpgrade, setWantUpgrade] = useState(false);
 
+  const activeOpt =
+    group.variants.find((v) => v.item.code === selectedVariantCode) ?? group.variants[0];
+  const item = activeOpt.item;
+
+  const qtyByCode = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const v of group.variants) {
+      const sum = cartItems
+        .filter((ci) => ci.code === v.item.code)
+        .reduce((acc, ci) => acc + ci.qty, 0);
+      if (sum > 0) map.set(v.item.code, sum);
+    }
+    return map;
+  }, [cartItems, group.variants]);
+
+  const totalGroupInCart = useMemo(() => {
+    let total = 0;
+    qtyByCode.forEach((q) => {
+      total += q;
+    });
+    return total;
+  }, [qtyByCode]);
+
   const effectiveUpgrade = item.upgradeEligible ? wantUpgrade : false;
   const targetKey = `${item.code}:${effectiveUpgrade ? '1' : '0'}`;
   const cartHit = cartItems.find((ci) => ci.key === targetKey);
-  const totalCodeInCart = cartItems
-    .filter((ci) => ci.code === item.code)
-    .reduce((acc, ci) => acc + ci.qty, 0);
+  const totalCodeInCart = qtyByCode.get(item.code) ?? 0;
 
-  const isOutOfStock = item.stock !== null && item.stock <= 0;
+  const isOutOfStock = !activeOpt.available;
   const isLowStock = item.stock !== null && item.stock > 0 && item.stock <= 10;
   const displayPrice = item.price + (effectiveUpgrade ? UPGRADE_COMBO_PRICE_IDR : 0);
 
@@ -222,7 +259,7 @@ function MenuGridCard({
         >
           <img
             src={menuImageSrc(item.code)}
-            alt={tc(item.name)}
+            alt={tc(group.baseName)}
             width={320}
             height={320}
             loading={priorityImage ? 'eager' : 'lazy'}
@@ -258,18 +295,30 @@ function MenuGridCard({
             >
               {t('menu.stockLeft', { count: item.stock ?? 0 })}
             </span>
+          ) : group.hasMultipleVariants && totalGroupInCart > 0 ? (
+            <span
+              className="ax-tabular absolute top-2 right-2 px-2 py-0.5 rounded-[var(--radius-full)] text-[11px] font-bold"
+              style={{
+                backgroundColor: 'var(--color-accent)',
+                color: 'var(--color-on-accent)',
+              }}
+            >
+              {t('menu.inCartCount', { count: totalGroupInCart })}
+            </span>
           ) : null}
         </div>
 
-        <div className="flex flex-col gap-1 min-w-0">
-          <div className="flex items-center gap-1 flex-wrap">
-            {item.variant ? <Badge tone="secondary">{tc(item.variant)}</Badge> : null}
-          </div>
+        <div className="flex flex-col gap-1.5 min-w-0">
+          {!group.hasMultipleVariants && activeOpt.label ? (
+            <div className="flex items-center gap-1 flex-wrap">
+              <VariantBadge label={activeOpt.label} kind={activeOpt.kind} />
+            </div>
+          ) : null}
           <h3
             className="text-[14px] sm:text-[15px] font-bold m-0 leading-snug break-words"
             style={{ color: 'var(--color-text-primary)' }}
           >
-            {tc(item.name)}
+            {tc(group.baseName)}
           </h3>
           {item.descriptionNote ? (
             <p
@@ -278,6 +327,18 @@ function MenuGridCard({
             >
               {tc(item.descriptionNote)}
             </p>
+          ) : null}
+          {group.hasMultipleVariants ? (
+            <div className="pt-0.5">
+              <VariantSwitcher
+                variants={group.variants}
+                selectedCode={item.code}
+                onSelect={(code) => onSelectVariant(group.groupKey, code)}
+                qtyByCode={qtyByCode}
+                size="compact"
+                ariaLabel={`${t('menu.variantLabel')} ${tc(group.baseName)}`}
+              />
+            </div>
           ) : null}
         </div>
       </div>
@@ -463,25 +524,43 @@ function DenseAddonRow({ item }: { item: CatalogMenuItem }) {
 }
 
 function MobileMenuListCard({
-  item,
+  group,
+  selectedVariantCode,
+  onSelectVariant,
   staggerIndex,
   priorityImage,
   onOpenDetail,
 }: {
-  item: CatalogMenuItem;
+  group: MenuVariantGroup;
+  selectedVariantCode: string;
+  onSelectVariant: (groupKey: string, code: string) => void;
   staggerIndex: number;
   priorityImage: boolean;
-  onOpenDetail: (item: CatalogMenuItem) => void;
+  onOpenDetail: (groupKey: string) => void;
 }) {
   const { t, tc } = useI18n();
   const { items: cartItems, addItem, setItemQty, removeItem } = useCartStore();
+
+  const activeOpt =
+    group.variants.find((v) => v.item.code === selectedVariantCode) ?? group.variants[0];
+  const item = activeOpt.item;
+
+  const qtyByCode = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const v of group.variants) {
+      const sum = cartItems
+        .filter((ci) => ci.code === v.item.code)
+        .reduce((acc, ci) => acc + ci.qty, 0);
+      if (sum > 0) map.set(v.item.code, sum);
+    }
+    return map;
+  }, [cartItems, group.variants]);
+
   const defaultKey = `${item.code}:0`;
   const cartHit = cartItems.find((ci) => ci.key === defaultKey);
-  const totalCodeInCart = cartItems
-    .filter((ci) => ci.code === item.code)
-    .reduce((acc, ci) => acc + ci.qty, 0);
+  const totalCodeInCart = qtyByCode.get(item.code) ?? 0;
 
-  const isOutOfStock = item.stock !== null && item.stock <= 0;
+  const isOutOfStock = !activeOpt.available;
   const isLowStock = item.stock !== null && item.stock > 0 && item.stock <= 10;
   const shouldStagger = staggerIndex >= 0 && staggerIndex < 8;
   const staggerStyle: CSSProperties | undefined = shouldStagger
@@ -491,7 +570,7 @@ function MobileMenuListCard({
   return (
     <div
       role="listitem"
-      className={`ax-mobile-tap-card ${shouldStagger ? 'ax-stagger-item' : ''} flex items-center gap-3 p-2.5 rounded-2xl min-w-0`}
+      className={`ax-mobile-tap-card ${shouldStagger ? 'ax-stagger-item' : ''} flex flex-col gap-2 p-2.5 rounded-2xl min-w-0`}
       style={{
         backgroundColor: 'var(--color-bg-card)',
         border: '1px solid var(--color-border-subtle)',
@@ -499,157 +578,176 @@ function MobileMenuListCard({
         ...staggerStyle,
       }}
     >
-      {/* Tappable left + center area opens Mobile Full-Bleed Detail Sheet */}
-      <button
-        type="button"
-        aria-label={t('menu.openDetailAria', { name: tc(item.name) })}
-        onClick={() => onOpenDetail(item)}
-        className="flex items-center gap-3 min-w-0 flex-1 text-left bg-transparent border-0 p-0 cursor-pointer min-h-[76px]"
-      >
-        <div
-          className="relative w-[76px] h-[76px] rounded-xl overflow-hidden shrink-0"
-          style={{ backgroundColor: 'var(--color-bg-muted)' }}
+      <div className="flex items-center gap-3 min-w-0">
+        {/* Tappable left + center area opens Mobile Full-Bleed Detail Sheet */}
+        <button
+          type="button"
+          aria-label={t('menu.openDetailAria', { name: tc(group.baseName) })}
+          onClick={() => onOpenDetail(group.groupKey)}
+          className="flex items-center gap-3 min-w-0 flex-1 text-left bg-transparent border-0 p-0 cursor-pointer min-h-[76px]"
         >
-          <img
-            src={menuImageSrc(item.code)}
-            alt={tc(item.name)}
-            width={152}
-            height={152}
-            loading={priorityImage ? 'eager' : 'lazy'}
-            decoding="async"
-            className={`w-full h-full object-cover ${isOutOfStock ? 'opacity-50 grayscale' : ''}`}
-          />
-          {isOutOfStock ? (
-            <span
-              className="absolute inset-x-1 bottom-1 text-center py-0.5 px-1 rounded-md text-[9px] font-extrabold leading-tight"
-              style={{
-                backgroundColor: 'var(--color-error)',
-                color: '#ffffff',
-              }}
-            >
-              {t('menu.outOfStock')}
-            </span>
-          ) : isLowStock ? (
-            <span
-              className="ax-tabular absolute top-1 left-1 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold leading-tight"
-              style={{
-                backgroundColor: 'var(--color-sunflare)',
-                color: 'var(--color-on-sunflare)',
-              }}
-            >
-              {t('menu.stockLeft', { count: item.stock ?? 0 })}
-            </span>
-          ) : null}
-        </div>
-
-        <div className="flex flex-col gap-1 min-w-0 flex-1">
-          <div className="flex items-center gap-1 flex-wrap">
-            {item.variant ? (
-              <Badge tone="secondary" className="text-[10px] px-1.5 py-0">
-                {tc(item.variant)}
-              </Badge>
-            ) : null}
-            {item.upgradeEligible ? (
+          <div
+            className="relative w-[76px] h-[76px] rounded-xl overflow-hidden shrink-0"
+            style={{ backgroundColor: 'var(--color-bg-muted)' }}
+          >
+            <img
+              src={menuImageSrc(item.code)}
+              alt={tc(group.baseName)}
+              width={152}
+              height={152}
+              loading={priorityImage ? 'eager' : 'lazy'}
+              decoding="async"
+              className={`w-full h-full object-cover ${isOutOfStock ? 'opacity-50 grayscale' : ''}`}
+            />
+            {isOutOfStock ? (
               <span
-                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold"
+                className="absolute inset-x-1 bottom-1 text-center py-0.5 px-1 rounded-md text-[9px] font-extrabold leading-tight"
                 style={{
-                  backgroundColor: 'var(--color-accent-muted)',
-                  color: 'var(--color-text-accent)',
+                  backgroundColor: 'var(--color-error)',
+                  color: '#ffffff',
                 }}
               >
-                <Sparkles className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                <span>+Paket</span>
+                {t('menu.outOfStock')}
+              </span>
+            ) : isLowStock ? (
+              <span
+                className="ax-tabular absolute top-1 left-1 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold leading-tight"
+                style={{
+                  backgroundColor: 'var(--color-sunflare)',
+                  color: 'var(--color-on-sunflare)',
+                }}
+              >
+                {t('menu.stockLeft', { count: item.stock ?? 0 })}
               </span>
             ) : null}
           </div>
-          <h3
-            className="text-[14px] font-bold m-0 leading-snug line-clamp-2 break-words"
-            style={{ color: 'var(--color-text-primary)' }}
-          >
-            {tc(item.name)}
-          </h3>
-          <div
-            className="ax-tabular text-[14px] font-extrabold leading-tight"
-            style={{ color: 'var(--color-text-accent)' }}
-          >
-            {formatIdr(item.price)}
-          </div>
-        </div>
-      </button>
 
-      {/* Thumb-friendly Quick Add (+) or Inline Stepper (- qty +) */}
-      <div className="shrink-0">
-        {cartHit ? (
-          <div
-            className="inline-flex items-center rounded-full p-0.5"
-            style={{
-              backgroundColor: 'var(--color-bg-muted)',
-              border: '1px solid var(--color-border-subtle)',
-            }}
-          >
-            <button
-              type="button"
-              aria-label={t('menu.decreaseQty', { name: tc(item.name) })}
-              onClick={() =>
-                cartHit.qty <= 1
-                  ? removeItem(cartHit.key)
-                  : setItemQty(cartHit.key, cartHit.qty - 1, item.stock ?? undefined)
-              }
-              className="ax-mobile-tap-icon inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer border-0"
-              style={{
-                backgroundColor: 'var(--color-bg-surface)',
-                color: 'var(--color-text-primary)',
-              }}
-            >
-              <Minus className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-            <span
-              className="ax-tabular min-w-[22px] text-center text-[13px] font-extrabold select-none"
+          <div className="flex flex-col gap-1 min-w-0 flex-1">
+            {(!group.hasMultipleVariants && activeOpt.label) || item.upgradeEligible ? (
+              <div className="flex items-center gap-1 flex-wrap">
+                {!group.hasMultipleVariants && activeOpt.label ? (
+                  <VariantBadge label={activeOpt.label} kind={activeOpt.kind} compact />
+                ) : null}
+                {item.upgradeEligible ? (
+                  <span
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold"
+                    style={{
+                      backgroundColor: 'var(--color-accent-muted)',
+                      color: 'var(--color-text-accent)',
+                    }}
+                  >
+                    <Sparkles className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                    <span>+Paket</span>
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+            <h3
+              className="text-[14px] font-bold m-0 leading-snug line-clamp-2 break-words"
               style={{ color: 'var(--color-text-primary)' }}
             >
-              {cartHit.qty}
-            </span>
+              {tc(group.baseName)}
+            </h3>
+            <div
+              className="ax-tabular text-[14px] font-extrabold leading-tight"
+              style={{ color: 'var(--color-text-accent)' }}
+            >
+              {formatIdr(item.price)}
+            </div>
+          </div>
+        </button>
+
+        {/* Thumb-friendly Quick Add (+) or Inline Stepper (- qty +) */}
+        <div className="shrink-0">
+          {cartHit ? (
+            <div
+              className="inline-flex items-center rounded-full p-0.5"
+              style={{
+                backgroundColor: 'var(--color-bg-muted)',
+                border: '1px solid var(--color-border-subtle)',
+              }}
+            >
+              <button
+                type="button"
+                aria-label={t('menu.decreaseQty', { name: tc(item.name) })}
+                onClick={() =>
+                  cartHit.qty <= 1
+                    ? removeItem(cartHit.key)
+                    : setItemQty(cartHit.key, cartHit.qty - 1, item.stock ?? undefined)
+                }
+                className="ax-mobile-tap-icon inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer border-0"
+                style={{
+                  backgroundColor: 'var(--color-bg-surface)',
+                  color: 'var(--color-text-primary)',
+                }}
+              >
+                <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <span
+                className="ax-tabular min-w-[22px] text-center text-[13px] font-extrabold select-none"
+                style={{ color: 'var(--color-text-primary)' }}
+              >
+                {cartHit.qty}
+              </span>
+              <button
+                type="button"
+                aria-label={t('menu.increaseQty', { name: tc(item.name) })}
+                disabled={item.stock !== null && totalCodeInCart >= item.stock}
+                onClick={() => setItemQty(cartHit.key, cartHit.qty + 1, item.stock ?? undefined)}
+                className="ax-mobile-tap-icon inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer disabled:opacity-40 border-0"
+                style={{
+                  backgroundColor: 'var(--color-accent)',
+                  color: 'var(--color-on-accent)',
+                }}
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          ) : (
             <button
               type="button"
-              aria-label={t('menu.increaseQty', { name: tc(item.name) })}
-              disabled={item.stock !== null && totalCodeInCart >= item.stock}
-              onClick={() => setItemQty(cartHit.key, cartHit.qty + 1, item.stock ?? undefined)}
-              className="ax-mobile-tap-icon inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer disabled:opacity-40 border-0"
+              aria-label={t('menu.quickAddAria', { name: tc(item.name) })}
+              disabled={isOutOfStock || (item.stock !== null && totalCodeInCart >= item.stock)}
+              onClick={() =>
+                addItem({
+                  code: item.code,
+                  name: item.name,
+                  category: item.categoryTitle,
+                  variant: item.variant,
+                  unitPrice: item.price,
+                  upgrade: false,
+                  maxStock: item.stock ?? undefined,
+                })
+              }
+              className="ax-mobile-tap-icon inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer disabled:opacity-45 border-0"
               style={{
                 backgroundColor: 'var(--color-accent)',
                 color: 'var(--color-on-accent)',
+                boxShadow: 'var(--shadow-low)',
               }}
             >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <Plus className="w-5 h-5" strokeWidth={2.5} aria-hidden="true" />
             </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            aria-label={t('menu.quickAddAria', { name: tc(item.name) })}
-            disabled={isOutOfStock || (item.stock !== null && totalCodeInCart >= item.stock)}
-            onClick={() =>
-              addItem({
-                code: item.code,
-                name: item.name,
-                category: item.categoryTitle,
-                variant: item.variant,
-                unitPrice: item.price,
-                upgrade: false,
-                maxStock: item.stock ?? undefined,
-              })
-            }
-            className="ax-mobile-tap-icon inline-flex items-center justify-center w-10 h-10 rounded-full cursor-pointer disabled:opacity-45 border-0"
-            style={{
-              backgroundColor: 'var(--color-accent)',
-              color: 'var(--color-on-accent)',
-              boxShadow: 'var(--shadow-low)',
-            }}
-          >
-            <Plus className="w-5 h-5" strokeWidth={2.5} aria-hidden="true" />
-          </button>
-        )}
+          )}
+        </div>
       </div>
+
+      {/* Inline Variant Switcher for Multi-Variant Menus (outside detail button for valid HTML) */}
+      {group.hasMultipleVariants ? (
+        <div
+          className="pt-1.5"
+          style={{ borderTop: '1px solid var(--color-border-subtle)' }}
+        >
+          <VariantSwitcher
+            variants={group.variants}
+            selectedCode={item.code}
+            onSelect={(code) => onSelectVariant(group.groupKey, code)}
+            qtyByCode={qtyByCode}
+            size="compact"
+            ariaLabel={`${t('menu.variantLabel')} ${tc(group.baseName)}`}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -676,7 +774,8 @@ export function HomePage() {
   } = useStorefrontData();
 
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [detailItem, setDetailItem] = useState<CatalogMenuItem | null>(null);
+  const [detailGroupKey, setDetailGroupKey] = useState<string | null>(null);
+  const [manualVariantByGroup, setManualVariantByGroup] = useState<Record<string, string>>({});
   const isBranchesHash = location.hash === '#cabang' || location.hash === '#branches';
   const [activeSection, setActiveSection] = useState<'menu' | 'branches'>(
     isBranchesHash ? 'branches' : 'menu',
@@ -875,31 +974,87 @@ export function HomePage() {
   }, [business]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
+  const searchVariantPreference = useMemo(
+    () => detectSearchVariantPreference(searchQuery),
+    [searchQuery],
+  );
+
+  // Auto-select matching variant (e.g. "spicy") when search keyword switches variant preference
+  useEffect(() => {
+    if (searchVariantPreference) {
+      setManualVariantByGroup({});
+    }
+  }, [searchVariantPreference]);
+
+  const groupedCategories = useMemo(
+    () =>
+      categories.map((cat) => ({
+        ...cat,
+        groups: groupMenuVariants(cat.items),
+      })),
+    [categories],
+  );
+
+  const groupLookup = useMemo(() => {
+    const map = new Map<string, MenuVariantGroup>();
+    for (const cat of groupedCategories) {
+      for (const grp of cat.groups) {
+        map.set(grp.groupKey, grp);
+      }
+    }
+    return map;
+  }, [groupedCategories]);
+
+  const handleSelectVariant = useCallback((groupKey: string, code: string) => {
+    setManualVariantByGroup((prev) =>
+      prev[groupKey] === code ? prev : { ...prev, [groupKey]: code },
+    );
+  }, []);
+
+  const getSelectedVariantCode = useCallback(
+    (group: MenuVariantGroup): string => {
+      const manual = manualVariantByGroup[group.groupKey];
+      if (manual) {
+        const manualValid = group.variants.find((v) => v.item.code === manual && v.available);
+        if (manualValid) return manualValid.item.code;
+      }
+      return getDefaultVariantCode(group, searchVariantPreference);
+    },
+    [manualVariantByGroup, searchVariantPreference],
+  );
 
   const filteredCategories = useMemo(() => {
-    return categories
+    return groupedCategories
       .filter((cat) => activeCategory === 'all' || cat.key === activeCategory)
       .map((cat) => {
         if (!normalizedQuery) return cat;
-        const matched = cat.items.filter((it) => {
-          const hay = [
-            it.code,
-            it.name,
-            tc(it.name),
-            it.variant,
-            tc(it.variant),
-            it.descriptionNote,
-            tc(it.descriptionNote),
-            cat.title,
+        const matchedGroups = cat.groups.filter((grp) => {
+          if (matchesMenuGroupSearch(grp, normalizedQuery)) return true;
+          const translatedHay = [
+            tc(grp.baseName),
+            tc(grp.categoryTitle),
+            ...grp.variants.flatMap((v) => [
+              tc(v.label),
+              tc(v.item.name),
+              tc(v.item.variant),
+              tc(v.item.descriptionNote),
+            ]),
           ]
             .join(' ')
             .toLowerCase();
-          return hay.includes(normalizedQuery);
+          return normalizedQuery
+            .split(/\s+/)
+            .filter(Boolean)
+            .every((tok) => translatedHay.includes(tok));
         });
-        return { ...cat, items: matched };
+        return {
+          ...cat,
+          groups: matchedGroups,
+          items: matchedGroups.flatMap((g) => g.variants.map((v) => v.item)),
+        };
       })
-      .filter((cat) => cat.items.length > 0);
-  }, [activeCategory, categories, normalizedQuery, tc]);
+      .filter((cat) => cat.groups.length > 0);
+  }, [activeCategory, groupedCategories, normalizedQuery, tc]);
 
   const visualMobileCategories = useMemo(
     () => categories.filter((c) => c.items.length > 0).slice(0, 4),
@@ -911,15 +1066,17 @@ export function HomePage() {
     let running = 0;
     for (const cat of filteredCategories) {
       starts.push(running);
-      running += cat.items.length;
+      running += cat.groups.length;
     }
     return starts;
   }, [filteredCategories]);
 
   const totalItemsCount = useMemo(
-    () => categories.reduce((sum, cat) => sum + cat.items.length, 0),
-    [categories],
+    () => groupedCategories.reduce((sum, cat) => sum + cat.groups.length, 0),
+    [groupedCategories],
   );
+
+  const activeDetailGroup = detailGroupKey ? (groupLookup.get(detailGroupKey) ?? null) : null;
 
   const heroSrc = `${import.meta.env.BASE_URL}img/hero-banner.webp`;
   const waAdminHref = buildWhatsAppUrlSafePhone(settings.whatsapp_admin);
@@ -1133,7 +1290,7 @@ export function HomePage() {
 
           {/* Horizontal Category Filter Pills */}
           <CategoryPillBar
-            categories={categories}
+            categories={groupedCategories}
             activeCategory={activeCategory}
             totalItemsCount={totalItemsCount}
             onSelectCategory={handleSelectCategory}
@@ -1234,18 +1391,20 @@ export function HomePage() {
 
                     {/* Mobile Horizontal Menu List (< 768px) */}
                     <div className="md:hidden flex flex-col gap-2.5" role="list">
-                      {cat.items.map((item, itemIdx) => (
+                      {cat.groups.map((grp, grpIdx) => (
                         <MobileMenuListCard
-                          key={item.code}
-                          item={item}
-                          staggerIndex={startIdx + itemIdx}
-                          priorityImage={catIndex === 0 && itemIdx < 4}
-                          onOpenDetail={setDetailItem}
+                          key={grp.groupKey}
+                          group={grp}
+                          selectedVariantCode={getSelectedVariantCode(grp)}
+                          onSelectVariant={handleSelectVariant}
+                          staggerIndex={startIdx + grpIdx}
+                          priorityImage={catIndex === 0 && grpIdx < 4}
+                          onOpenDetail={setDetailGroupKey}
                         />
                       ))}
                     </div>
 
-                    {/* Tablet & Desktop Catalog View (>= 768px — 100% preserved) */}
+                    {/* Tablet & Desktop Catalog View (>= 768px) */}
                     {cat.isDenseList ? (
                       <div
                         className="hidden md:block rounded-[var(--radius-container)] overflow-hidden"
@@ -1262,11 +1421,13 @@ export function HomePage() {
                     ) : (
                       <div className="hidden md:block">
                         <div className="ax-catalog-grid">
-                          {cat.items.map((item, itemIdx) => (
+                          {cat.groups.map((grp, grpIdx) => (
                             <MenuGridCard
-                              key={item.code}
-                              item={item}
-                              priorityImage={catIndex === 0 && itemIdx < 4}
+                              key={grp.groupKey}
+                              group={grp}
+                              selectedVariantCode={getSelectedVariantCode(grp)}
+                              onSelectVariant={handleSelectVariant}
+                              priorityImage={catIndex === 0 && grpIdx < 4}
                             />
                           ))}
                         </div>
@@ -1603,7 +1764,14 @@ export function HomePage() {
       </div>
 
       {/* Mobile-Only Full-Bleed Menu Detail Sheet (< 768px) */}
-      <MobileProductDetailSheet item={detailItem} onClose={() => setDetailItem(null)} />
+      <MobileProductDetailSheet
+        group={activeDetailGroup}
+        selectedVariantCode={
+          activeDetailGroup ? getSelectedVariantCode(activeDetailGroup) : undefined
+        }
+        onSelectVariant={handleSelectVariant}
+        onClose={() => setDetailGroupKey(null)}
+      />
     </StorefrontShell>
   );
 }

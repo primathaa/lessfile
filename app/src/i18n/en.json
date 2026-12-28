@@ -117,7 +117,10 @@
     "stockLeft": "{count} left",
     "denseSectionHint": "Side dishes & extra dipping sauces",
     "scrollCategoriesLeft": "Scroll categories left",
-    "scrollCategoriesRight": "Scroll categories right"
+    "scrollCategoriesRight": "Scroll categories right",
+    "variantLabel": "Select Variant",
+    "variantOutShort": "Out",
+    "inCartCount": "{count} in cart"
   },
   "business": {
     "sectionEyebrow": "About the Brand",
@@ -1024,6 +1027,7 @@
     "Regular": "Regular",
     "Original": "Original",
     "Spicy": "Spicy",
+    "Original / Spicy": "Original / Spicy",
     "Bayam Goreng": "Crispy Fried Spinach",
     "Scramble Egg": "Scrambled Egg",
     "Nasi Putih": "Steamed White Rice",

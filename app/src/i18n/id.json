@@ -117,7 +117,10 @@
     "stockLeft": "Sisa {count}",
     "denseSectionHint": "Tambahan lauk & saus pendamping",
     "scrollCategoriesLeft": "Geser kategori ke kiri",
-    "scrollCategoriesRight": "Geser kategori ke kanan"
+    "scrollCategoriesRight": "Geser kategori ke kanan",
+    "variantLabel": "Pilih Varian",
+    "variantOutShort": "Habis",
+    "inCartCount": "{count} di keranjang"
   },
   "business": {
     "sectionEyebrow": "Profil Usaha",
@@ -1024,6 +1027,7 @@
     "Regular": "Regular",
     "Original": "Original",
     "Spicy": "Spicy",
+    "Original / Spicy": "Original / Spicy",
     "Bayam Goreng": "Bayam Goreng",
     "Scramble Egg": "Scramble Egg",
     "Nasi Putih": "Nasi Putih",

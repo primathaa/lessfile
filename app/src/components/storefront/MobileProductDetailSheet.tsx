@@ -1,44 +1,79 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, Check, Minus, Plus, Sparkles } from 'lucide-react';
 import { motion, useDragControls, type PanInfo } from 'motion/react';
+import { VariantBadge, VariantSwitcher } from '@/components/storefront/VariantSwitcher';
 import { Badge } from '@/components/ui';
 import { useCartStore } from '@/lib/cart-store';
 import { UPGRADE_COMBO_PRICE_IDR, formatIdr, menuImageSrc } from '@/lib/format-helpers';
 import { useI18n } from '@/lib/i18n';
-import type { CatalogMenuItem } from '@/lib/storefront-data';
+import { getDefaultVariantCode, type MenuVariantGroup } from '@/lib/menu-variants';
 import { usePresence } from '@/lib/use-presence';
 
 export interface MobileProductDetailSheetProps {
-  item: CatalogMenuItem | null;
+  group: MenuVariantGroup | null;
+  selectedVariantCode?: string;
+  onSelectVariant?: (groupKey: string, code: string) => void;
   onClose: () => void;
 }
 
-export function MobileProductDetailSheet({ item, onClose }: MobileProductDetailSheetProps) {
+export function MobileProductDetailSheet({
+  group,
+  selectedVariantCode,
+  onSelectVariant,
+  onClose,
+}: MobileProductDetailSheetProps) {
   const { t, tc } = useI18n();
   const { items: cartItems, addItem } = useCartStore();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const lastItemRef = useRef<CatalogMenuItem | null>(null);
+  const lastGroupRef = useRef<MenuVariantGroup | null>(null);
   const dragControls = useDragControls();
 
-  const open = Boolean(item);
-  if (item) {
-    lastItemRef.current = item;
+  const open = Boolean(group);
+  if (group) {
+    lastGroupRef.current = group;
   }
-  const activeItem = item ?? lastItemRef.current;
+  const activeGroup = group ?? lastGroupRef.current;
 
   const { mounted, state } = usePresence(open, 240);
 
+  const [localVariantCode, setLocalVariantCode] = useState<string>('');
   const [qty, setQty] = useState<number>(1);
   const [wantUpgrade, setWantUpgrade] = useState<boolean>(false);
 
   useEffect(() => {
-    if (item) {
+    if (group) {
+      setLocalVariantCode(selectedVariantCode || getDefaultVariantCode(group));
       setQty(1);
       setWantUpgrade(false);
     }
-  }, [item]);
+  }, [group, selectedVariantCode]);
+
+  const resolvedVariantCode = activeGroup
+    ? selectedVariantCode &&
+      activeGroup.variants.some((v) => v.item.code === selectedVariantCode)
+      ? selectedVariantCode
+      : localVariantCode &&
+          activeGroup.variants.some((v) => v.item.code === localVariantCode)
+        ? localVariantCode
+        : getDefaultVariantCode(activeGroup)
+    : '';
+
+  const activeVariantOpt = activeGroup
+    ? (activeGroup.variants.find((v) => v.item.code === resolvedVariantCode) ??
+        activeGroup.variants[0] ??
+        null)
+    : null;
+  const activeItem = activeVariantOpt?.item ?? null;
+
+  const qtyByCode = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const ci of cartItems) {
+      map.set(ci.code, (map.get(ci.code) ?? 0) + ci.qty);
+    }
+    return map;
+  }, [cartItems]);
 
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -68,8 +103,14 @@ export function MobileProductDetailSheet({ item, onClose }: MobileProductDetailS
     };
   }, [open]);
 
-  if (!mounted || !activeItem) return null;
+  if (!mounted || !activeGroup || !activeItem || !activeVariantOpt) return null;
   if (typeof document === 'undefined') return null;
+
+  const handleVariantChange = (nextCode: string) => {
+    setLocalVariantCode(nextCode);
+    setQty(1);
+    onSelectVariant?.(activeGroup.groupKey, nextCode);
+  };
 
   const effectiveUpgrade = activeItem.upgradeEligible ? wantUpgrade : false;
   const unitPriceWithUpgrade =
@@ -207,8 +248,8 @@ export function MobileProductDetailSheet({ item, onClose }: MobileProductDetailS
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <Badge tone="neutral">{tc(activeItem.categoryTitle)}</Badge>
-                    {activeItem.variant ? (
-                      <Badge tone="secondary">{tc(activeItem.variant)}</Badge>
+                    {!activeGroup.hasMultipleVariants && activeVariantOpt.label ? (
+                      <VariantBadge label={activeVariantOpt.label} kind={activeVariantOpt.kind} />
                     ) : null}
                   </div>
                   {isOutOfStock ? (
@@ -227,7 +268,7 @@ export function MobileProductDetailSheet({ item, onClose }: MobileProductDetailS
                   className="text-[21px] font-extrabold m-0 leading-snug break-words"
                   style={{ color: 'var(--color-text-primary)' }}
                 >
-                  {tc(activeItem.name)}
+                  {tc(activeGroup.baseName)}
                 </h2>
 
                 <div
@@ -236,6 +277,25 @@ export function MobileProductDetailSheet({ item, onClose }: MobileProductDetailS
                 >
                   {formatIdr(activeItem.price)}
                 </div>
+
+                {activeGroup.hasMultipleVariants ? (
+                  <div className="flex flex-col gap-1.5 pt-1">
+                    <span
+                      className="text-[12px] font-bold"
+                      style={{ color: 'var(--color-text-secondary)' }}
+                    >
+                      {t('menu.variantLabel')}
+                    </span>
+                    <VariantSwitcher
+                      variants={activeGroup.variants}
+                      selectedCode={activeItem.code}
+                      onSelect={handleVariantChange}
+                      qtyByCode={qtyByCode}
+                      size="md"
+                      ariaLabel={`${t('menu.variantLabel')} ${tc(activeGroup.baseName)}`}
+                    />
+                  </div>
+                ) : null}
 
                 <p
                   className="text-[14px] m-0 leading-relaxed"
