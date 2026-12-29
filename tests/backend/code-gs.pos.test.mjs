@@ -9,6 +9,8 @@ function wibIsoToEpochMs(ymd, hm) {
 
 function setupPosEnv() {
   const env = createGasEnv();
+  // Pin deterministic midday/evening WIB clock so schedule & open-session tests never flake by CI wall-clock hour
+  env.setClockMs(wibIsoToEpochMs("2026-12-28", "18:00"));
   env.sandbox.setupInitialAdmin("owner@lessfille.test", "OwnerPass123!", "Owner POS");
   env.sandbox.createAdminAccount("staff@lessfille.test", "StaffPass123!", "Staff POS", "staff");
 
@@ -895,5 +897,471 @@ describe("Tahap 1 POS Backend — OutletOps, Overnight Schedules, Cashier PINs, 
       assert.equal(p4.unchanged, true);
       assert.notEqual(p4.outlet_status.effective_status, "open");
     }
+  });
+
+  it("extend-wait never shrinks deadline (max(now, deadline) + 3m) and rejects 409 OUTLET_NOT_OPEN without deducting stock/voucher when outlet closes or goes on holiday", () => {
+    const { env, ownerToken } = setupPosEnv();
+    const ss = env.sandbox.SpreadsheetApp.getActiveSpreadsheet();
+    env.sandbox.setupInitialCashierPin("colomadu", "Kasir Colomadu", "1111");
+    const loginCol = env.callApi("/cashier/login", "POST", { outlet_id: "colomadu", pin: "1111" });
+    assert.equal(env.callApi("/outlets/colomadu/open", "POST", {}, loginCol.token).code, 200);
+
+    // 1. Order created with 5m deadline; call extend-wait after only 30s (4m30s left!)
+    //    New deadline MUST be oldDeadline + 3m (7m30s left), NOT now + 3m (which would have shrunk it!)
+    const orderEarly = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      customer: { name: "Dina Early", phone: "081234561111", branch: "LessFille 1 – Colomadu" },
+    });
+    assert.equal(orderEarly.code, 200);
+    const origDeadlineMs = Date.parse(orderEarly.item.confirm_deadline);
+
+    env.advanceClockMs(30 * 1000);
+    const extEarly = env.callApi("/orders/" + orderEarly.item.id + "/extend-wait", "POST", {
+      contact: "081234561111",
+    });
+    assert.equal(extEarly.code, 200);
+    const nextDeadlineMs = Date.parse(extEarly.item.confirm_deadline);
+    assert.equal(
+      nextDeadlineMs,
+      origDeadlineMs + 180 * 1000,
+      "Extend-wait before deadline must add 3m on top of existing deadline, never shrink it"
+    );
+
+    // 2. Order with voucher expires -> outlet closes/sets holiday -> extend-wait within 60s grace MUST return 409 OUTLET_NOT_OPEN with ZERO stock/voucher deduction
+    const createdV = env.callApi(
+      "/announcements",
+      "POST",
+      {
+        title: "Promo Closed Extend",
+        message: "Diskon 5K",
+        category: "voucher",
+        audience: "all",
+        voucher_code: "CLOSE5K",
+        discount_type: "fixed",
+        discount_value: 5000,
+        min_order: 20000,
+        max_uses: 5,
+        per_user_limit: 1,
+        active: true,
+      },
+      ownerToken
+    );
+    assert.equal(createdV.code, 200);
+
+    const orderClosed = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 2 }],
+      voucher_code: "CLOSE5K",
+      customer: { name: "Budi Closed", phone: "081234562222", branch: "LessFille 1 – Colomadu" },
+    });
+    assert.equal(orderClosed.code, 200);
+    // Confirm orderEarly first so stock numbers stay crystal clear (10 - 1 - 2 = 7)
+    assert.equal(
+      env.callApi("/cashier/orders/" + orderEarly.item.id + "/status", "PUT", { order_status: "confirmed" }, loginCol.token)
+        .code,
+      200
+    );
+    assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, 7);
+
+    // Advance 5m15s -> expire orderClosed via lookup -> stock returns 7 -> 9, voucher used_count returns 1 -> 0
+    env.advanceClockMs(315 * 1000);
+    const lookExp = env.callApi("/transactions/lookup", "POST", {
+      id: orderClosed.item.id,
+      contact: "081234562222",
+    });
+    assert.equal(lookExp.code, 200);
+    assert.equal(lookExp.item.order_status, "expired");
+    assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, 9);
+    assert.equal(env.sandbox.readRows(ss, "Vouchers").find((v) => v.code === "CLOSE5K").used_count, 0);
+
+    // Outlet switches to holiday before customer clicks extend-wait
+    assert.equal(
+      env.callApi("/outlets/colomadu/holiday", "POST", { holiday_reason: "Mati Listrik" }, loginCol.token).code,
+      200
+    );
+
+    const extHoliday = env.callApi("/orders/" + orderClosed.item.id + "/extend-wait", "POST", {
+      contact: "081234562222",
+    });
+    assert.equal(extHoliday.code, 409);
+    assert.equal(extHoliday.error_code, "OUTLET_NOT_OPEN");
+    assert.equal(extHoliday.outlet_status, "holiday");
+    // Stock and voucher MUST remain untouched (9 and 0)!
+    assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, 9);
+    assert.equal(env.sandbox.readRows(ss, "Vouchers").find((v) => v.code === "CLOSE5K").used_count, 0);
+    assert.equal(env.sandbox.readRows(ss, "VoucherRedemptions").length, 0);
+  });
+
+  it("executes lazy expiration on POST /transactions/lookup and GET /transactions/my when cashier tablet is offline, restoring stock & WELCOME5K and keeping 60s grace extend-wait compatible", () => {
+    const { env, ownerToken } = setupPosEnv();
+    const ss = env.sandbox.SpreadsheetApp.getActiveSpreadsheet();
+    assert.equal(env.callApi("/outlets/colomadu/open", "POST", {}, ownerToken).code, 200);
+
+    // Register member -> gets WELCOME5K
+    const reg = env.registerMemberWithOtp({
+      name: "Member Lazy",
+      username: "memberlazy",
+      email: "member.lazy@example.test",
+      phone: "081234563333",
+      password: "Password123!",
+    });
+    assert.equal(reg.code, 200);
+
+    // Member places order1 using WELCOME5K (stock 10 -> 8, WELCOME5K redeemed)
+    const order1 = env.callApi(
+      "/transactions",
+      "POST",
+      {
+        items: [{ code: "0047", qty: 2 }],
+        voucher_code: "WELCOME5K",
+        customer: { name: "Member Lazy", phone: "081234563333", branch: "LessFille 1 – Colomadu" },
+      },
+      reg.token
+    );
+    assert.equal(order1.code, 200);
+    assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, 8);
+    assert.equal(env.sandbox.readRows(ss, "VoucherRedemptions").length, 1);
+
+    // Cashier NEVER polls! Advance 5m15s (within 60s grace) -> member calls GET /transactions/my
+    env.advanceClockMs(315 * 1000);
+    const myRes = env.callApi("/transactions/my", "GET", {}, reg.token);
+    assert.equal(myRes.code, 200);
+    assert.equal(myRes.items.length, 1);
+    assert.equal(myRes.items[0].order_status, "expired");
+    assert.equal(myRes.items[0].status, "Batal");
+    // Stock restored (10) AND WELCOME5K redemption removed!
+    assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, 10);
+    assert.equal(env.sandbox.readRows(ss, "VoucherRedemptions").length, 0);
+
+    // Within 60s grace, member can STILL extend-wait -> revives order1 & re-deducts stock (8) + WELCOME5K!
+    const extMember = env.callApi("/orders/" + order1.item.id + "/extend-wait", "POST", {}, reg.token);
+    assert.equal(extMember.code, 200);
+    assert.equal(extMember.item.order_status, "pending_confirmation");
+    assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, 8);
+    assert.equal(env.sandbox.readRows(ss, "VoucherRedemptions").length, 1);
+
+    // Now let extended order1 expire past grace (+4 minutes) -> call POST /transactions/lookup -> expires & unlocks WELCOME5K for re-order!
+    env.advanceClockMs(240 * 1000);
+    const lookRes = env.callApi("/transactions/lookup", "POST", {
+      id: order1.item.id,
+      contact: "081234563333",
+    });
+    assert.equal(lookRes.code, 200);
+    assert.equal(lookRes.item.order_status, "expired");
+    assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, 10);
+    assert.equal(env.sandbox.readRows(ss, "VoucherRedemptions").length, 0);
+
+    // Member can immediately place a fresh order with WELCOME5K again!
+    const reorder = env.callApi(
+      "/transactions",
+      "POST",
+      {
+        items: [{ code: "0047", qty: 1 }],
+        voucher_code: "WELCOME5K",
+        customer: { name: "Member Lazy", phone: "081234563333", branch: "LessFille 1 – Colomadu" },
+      },
+      reg.token
+    );
+    assert.equal(reorder.code, 200);
+    assert.equal(reorder.item.discount_idr, 5000);
+  });
+
+  it("prevents +24h rollover bug on normal schedules while preserving overnight (10:00-03:00) and overtime override behavior", () => {
+    const { env, ownerToken } = setupPosEnv();
+    env.sandbox.setupInitialCashierPin("colomadu", "Kasir Colomadu", "1111");
+    const loginCol = env.callApi("/cashier/login", "POST", { outlet_id: "colomadu", pin: "1111" });
+
+    // 1. Unit checks on computeSessionOpenUntil for normal schedule 10:00-22:00
+    const t2150 = wibIsoToEpochMs("2026-12-28", "21:50");
+    const t2205 = wibIsoToEpochMs("2026-12-28", "22:05");
+    assert.equal(
+      Date.parse(env.sandbox.computeSessionOpenUntil("10:00", "22:00", t2150, null)),
+      wibIsoToEpochMs("2026-12-28", "22:00")
+    );
+    // Past normal close (22:05) without override -> returns null (NEVER jumps +24h!)
+    assert.equal(env.sandbox.computeSessionOpenUntil("10:00", "22:00", t2205, null), null);
+    // Past normal close (22:05) WITH overtime override 01:00 -> rolls to next day 01:00 WIB
+    assert.equal(
+      Date.parse(env.sandbox.computeSessionOpenUntil("10:00", "22:00", t2205, "01:00")),
+      wibIsoToEpochMs("2026-12-29", "01:00")
+    );
+
+    // 2. POST /outlets/colomadu/open at 22:05 WIB without override -> 400
+    env.setClockMs(t2205);
+    const openLateFail = env.callApi("/outlets/colomadu/open", "POST", {}, loginCol.token);
+    assert.equal(openLateFail.code, 400);
+    assert.match(openLateFail.error, /Jam tutup reguler hari ini sudah terlewati/i);
+
+    // POST /outlets/colomadu/open at 22:05 WIB WITH override 01:00 -> 200 open until 01:00 tomorrow
+    const openOvertime = env.callApi(
+      "/outlets/colomadu/open",
+      "POST",
+      { close_time_override: "01:00" },
+      loginCol.token
+    );
+    assert.equal(openOvertime.code, 200);
+    assert.equal(openOvertime.outlet.effective_status, "open");
+    assert.equal(Date.parse(openOvertime.outlet.session_open_until), wibIsoToEpochMs("2026-12-29", "01:00"));
+
+    // 3. PUT /schedule while open on normal schedule: at 21:50 WIB, shorten close_time to 21:30 -> ends active session immediately (NOT tomorrow 21:30!)
+    env.setClockMs(t2150);
+    assert.equal(env.callApi("/outlets/colomadu/open", "POST", {}, loginCol.token).code, 200);
+    const shortenNormal = env.callApi(
+      "/outlets/colomadu/schedule",
+      "PUT",
+      { open_time: "10:00", close_time: "21:30" },
+      loginCol.token
+    );
+    assert.equal(shortenNormal.code, 200);
+    assert.equal(shortenNormal.outlet.effective_status, "closed");
+    assert.equal(shortenNormal.outlet.session_open_until, "");
+
+    // 4. Overnight schedule 10:00-03:00: open at 23:30 WIB -> open until 03:00 next day
+    const t2330 = wibIsoToEpochMs("2026-12-28", "23:30");
+    env.setClockMs(t2330);
+    assert.equal(
+      env.callApi("/outlets/colomadu/schedule", "PUT", { open_time: "10:00", close_time: "03:00" }, ownerToken).code,
+      200
+    );
+    const openOvernight = env.callApi("/outlets/colomadu/open", "POST", {}, loginCol.token);
+    assert.equal(openOvernight.code, 200);
+    assert.equal(Date.parse(openOvernight.outlet.session_open_until), wibIsoToEpochMs("2026-12-29", "03:00"));
+
+    // At 02:30 WIB (early morning phase < open_time 10:00), shortening close_time to 02:45 keeps open until 02:45 today
+    const t0230 = wibIsoToEpochMs("2026-12-29", "02:30");
+    env.setClockMs(t0230);
+    const adjustStillOpen = env.callApi(
+      "/outlets/colomadu/schedule",
+      "PUT",
+      { open_time: "10:00", close_time: "02:45" },
+      loginCol.token
+    );
+    assert.equal(adjustStillOpen.code, 200);
+    assert.equal(adjustStillOpen.outlet.effective_status, "open");
+    assert.equal(Date.parse(adjustStillOpen.outlet.session_open_until), wibIsoToEpochMs("2026-12-29", "02:45"));
+
+    // At 02:30 WIB, shortening close_time to 02:00 (already passed!) MUST end active session immediately!
+    const shortenOvernight = env.callApi(
+      "/outlets/colomadu/schedule",
+      "PUT",
+      { open_time: "10:00", close_time: "02:00" },
+      loginCol.token
+    );
+    assert.equal(shortenOvernight.code, 200);
+    assert.equal(shortenOvernight.outlet.effective_status, "closed");
+    assert.equal(shortenOvernight.outlet.session_open_until, "");
+  });
+
+  it("prunes expired OTP ScriptProperties safely, blocks inactive-row PIN collisions (409), validates real holiday_date (400), protects member phone privacy in GET /vouchers & /announcements, and bumps versions on branch move & admin IN tx", () => {
+    const { env, ownerToken } = setupPosEnv();
+    const nowSec = Math.floor(env.sandbox.Date.now() / 1000);
+    const todayYmd = env.sandbox.todayJakartaYmd(); // 2026-12-28
+
+    // 1. Seed stale & active OTP properties + critical secrets, run pruneExpiredOtpProperties
+    env.propsStore.set("OTP_DAILY_2026-12-25", "12"); // >1 day old -> MUST delete
+    env.propsStore.set("OTP_DAILY_2026-12-27", "8"); // yesterday -> MUST keep
+    env.propsStore.set("OTP_DAILY_" + todayYmd, "3"); // today -> MUST keep
+    env.propsStore.set("OTP_DAILY_corrupt", "1"); // corrupt -> MUST delete
+    env.propsStore.set("OTP_EM_expired1111111111111", JSON.stringify([nowSec - 90000])); // >24h -> MUST delete
+    env.propsStore.set("OTP_EM_corrupt2222222222222", "not-json"); // corrupt -> MUST delete
+    env.propsStore.set("OTP_EM_active33333333333333", JSON.stringify([nowSec - 3600])); // 1h ago -> MUST keep
+
+    const tokenSecretBefore = env.propsStore.get("TOKEN_SECRET");
+    const pruned = env.sandbox.pruneExpiredOtpProperties(nowSec, todayYmd);
+    assert.equal(pruned, 4);
+    assert.equal(env.propsStore.has("OTP_DAILY_2026-12-25"), false);
+    assert.equal(env.propsStore.has("OTP_DAILY_corrupt"), false);
+    assert.equal(env.propsStore.has("OTP_EM_expired1111111111111"), false);
+    assert.equal(env.propsStore.has("OTP_EM_corrupt2222222222222"), false);
+    assert.equal(env.propsStore.has("OTP_DAILY_2026-12-27"), true);
+    assert.equal(env.propsStore.has("OTP_DAILY_" + todayYmd), true);
+    assert.equal(env.propsStore.has("OTP_EM_active33333333333333"), true);
+    assert.equal(env.propsStore.get("TOKEN_SECRET"), tokenSecretBefore);
+    assert.equal(env.propsStore.get("SCHEMA_VERSION"), "7");
+
+    // Also verify throttled automatic cleanup inside request-otp
+    env.propsStore.set("OTP_DAILY_2026-12-20", "5");
+    env.clearCache();
+    const otpReq = env.callApi("/auth/user/register/request-otp", "POST", {
+      name: "Prune Trigger",
+      username: "prunetrigger",
+      email: "prune.trigger@example.test",
+      password: "Password123!",
+    });
+    assert.equal(otpReq.code, 200);
+    assert.equal(env.propsStore.has("OTP_DAILY_2026-12-20"), false);
+
+    // 2. Duplicate PIN against an INACTIVE row in the same outlet -> rejected 409!
+    const pinA = env.callApi(
+      "/admin/cashier-pins",
+      "POST",
+      { outlet_id: "colomadu", staff_name: "Staf Nonaktif", pin: "7788" },
+      ownerToken
+    );
+    assert.equal(pinA.code, 200);
+    assert.equal(
+      env.callApi("/admin/cashier-pins/" + pinA.item.pin_id, "PUT", { is_active: false }, ownerToken).code,
+      200
+    );
+    // Creating new PIN 7788 in colomadu MUST be rejected 409 even though pinA is inactive!
+    const dupInactiveCreate = env.callApi(
+      "/admin/cashier-pins",
+      "POST",
+      { outlet_id: "colomadu", staff_name: "Staf Baru", pin: "7788" },
+      ownerToken
+    );
+    assert.equal(dupInactiveCreate.code, 409);
+    assert.throws(
+      () => env.sandbox.setupInitialCashierPin("colomadu", "Staf Editor", "7788"),
+      /PIN sudah digunakan/
+    );
+    // Updating another PIN in colomadu to 7788 MUST also be rejected 409!
+    const pinB = env.callApi(
+      "/admin/cashier-pins",
+      "POST",
+      { outlet_id: "colomadu", staff_name: "Staf B", pin: "8899" },
+      ownerToken
+    );
+    assert.equal(pinB.code, 200);
+    assert.equal(
+      env.callApi("/admin/cashier-pins/" + pinB.item.pin_id, "PUT", { pin: "7788" }, ownerToken).code,
+      409
+    );
+
+    // 3. Real calendar validation on holiday_date: 2026-02-31 rejected 400; 2026-05-01 succeeds
+    const badDate = env.callApi(
+      "/outlets/colomadu/holiday",
+      "POST",
+      { holiday_reason: "Tes Tanggal Palsu", holiday_date: "2026-02-31" },
+      ownerToken
+    );
+    assert.equal(badDate.code, 400);
+    const okDate = env.callApi(
+      "/outlets/colomadu/holiday",
+      "POST",
+      { holiday_reason: "Hari Buruh", holiday_date: "2026-05-01" },
+      ownerToken
+    );
+    assert.equal(okDate.code, 200);
+
+    // 4. Member phone privacy on GET /vouchers & GET /announcements without member token
+    assert.equal(env.callApi("/outlets/colomadu/open", "POST", {}, ownerToken).code, 200);
+    assert.equal(env.callApi("/outlets/kartasura/open", "POST", {}, ownerToken).code, 200);
+    const pubV = env.callApi(
+      "/announcements",
+      "POST",
+      {
+        title: "Promo Privasi",
+        message: "Diskon 5K publik",
+        category: "voucher",
+        audience: "all",
+        voucher_code: "PRIV5K",
+        discount_type: "fixed",
+        discount_value: 5000,
+        min_order: 20000,
+        max_uses: 10,
+        per_user_limit: 1,
+        active: true,
+      },
+      ownerToken
+    );
+    assert.equal(pubV.code, 200);
+
+    const regMem = env.registerMemberWithOtp({
+      name: "Member Privat",
+      username: "memberprivat",
+      email: "member.privat@example.test",
+      phone: "081234564444",
+      password: "Password123!",
+    });
+    assert.equal(regMem.code, 200);
+    // Member redeems PRIV5K
+    assert.equal(
+      env.callApi(
+        "/transactions",
+        "POST",
+        {
+          items: [{ code: "0047", qty: 1 }],
+          voucher_code: "PRIV5K",
+          customer: { name: "Member Privat", phone: "081234564444", branch: "LessFille 1 – Colomadu" },
+        },
+        regMem.token
+      ).code,
+      200
+    );
+    // Logged-in member does NOT see PRIV5K (already redeemed)
+    assert.equal(
+      env.callApi("/vouchers", "GET", {}, regMem.token).items.some((v) => v.code === "PRIV5K"),
+      false
+    );
+    // Unauthenticated probe with member's phone MUST STILL see PRIV5K (never leaks member redemption status!)
+    assert.equal(
+      env.callApi("/vouchers", "GET", { phone: "081234564444" }).items.some((v) => v.code === "PRIV5K"),
+      true
+    );
+    assert.equal(
+      env.callApi("/announcements", "GET", { phone: "081234564444" }).items.some(
+        (a) => a.voucher && a.voucher.code === "PRIV5K"
+      ),
+      true
+    );
+
+    // 5. Polling cache version sync on POST /admin/transactions (IN) and PUT /transactions/:id branch move
+    env.sandbox.setupInitialCashierPin("kartasura", "Kasir Kar", "3344");
+    const loginCol = env.callApi("/cashier/login", "POST", { outlet_id: "colomadu", pin: "8899" });
+    const loginKar = env.callApi("/cashier/login", "POST", { outlet_id: "kartasura", pin: "3344" });
+    assert.equal(loginCol.code, 200);
+    assert.equal(loginKar.code, 200);
+
+    const colPoll1 = env.callApi("/cashier/orders/poll", "POST", {}, loginCol.token);
+    const karPoll1 = env.callApi("/cashier/orders/poll", "POST", {}, loginKar.token);
+
+    // Admin creates IN transaction on Colomadu -> MUST bump Colomadu version
+    const adminTx = env.callApi(
+      "/admin/transactions",
+      "POST",
+      {
+        type: "IN",
+        amount: 26000,
+        category: "Penjualan Menu",
+        description: "Pesanan manual admin",
+        status: "Proses",
+        branch: "LessFille 1 – Colomadu",
+      },
+      ownerToken
+    );
+    assert.equal(adminTx.code, 200);
+    const colPoll2 = env.callApi(
+      "/cashier/orders/poll",
+      "POST",
+      { since_version: colPoll1.version },
+      loginCol.token
+    );
+    assert.equal(colPoll2.unchanged, false);
+    assert.notEqual(colPoll2.version, colPoll1.version);
+
+    // Admin moves that Proses transaction from Colomadu -> Kartasura -> MUST bump BOTH Colomadu AND Kartasura versions!
+    const moveRes = env.callApi(
+      "/transactions/" + adminTx.item.id,
+      "PUT",
+      { branch: "LessFille 2 – Kartasura" },
+      ownerToken
+    );
+    assert.equal(moveRes.code, 200);
+    const colPoll3 = env.callApi(
+      "/cashier/orders/poll",
+      "POST",
+      { since_version: colPoll2.version },
+      loginCol.token
+    );
+    const karPoll2 = env.callApi(
+      "/cashier/orders/poll",
+      "POST",
+      { since_version: karPoll1.version },
+      loginKar.token
+    );
+    assert.equal(colPoll3.unchanged, false, "Old branch version must be bumped when admin moves order");
+    assert.notEqual(colPoll3.version, colPoll2.version);
+    assert.equal(karPoll2.unchanged, false, "New branch version must be bumped when admin moves order");
+    assert.notEqual(karPoll2.version, karPoll1.version);
   });
 });

@@ -195,6 +195,7 @@ const OTP_RESEND_COOLDOWN_SEC = 60; // 60 detik
 const OTP_MAX_SENDS_PER_EMAIL_DAY = 3; // maks 3x kirim per email per 24 jam
 const OTP_MAX_VERIFY_ATTEMPTS = 5; // maks 5x salah sebelum hangus
 const OTP_DAILY_GLOBAL_LIMIT = 85; // cadangan aman dari limit gratis MailApp 100/hari
+const OTP_PROPS_PRUNE_INTERVAL_SEC = 21600; // 6 jam throttle pembersihan ScriptProperties OTP
 const OTP_REQ_RL_WINDOW_SEC = 60; // 1 menit (batas global request OTP)
 const OTP_REQ_RL_GLOBAL_MAX = 10; // maks 10 permintaan OTP/menit global
 const OTP_REQ_RL_KEY_WINDOW_SEC = 300; // 5 menit (batas per email/HP anti enumeration)
@@ -1704,6 +1705,62 @@ function recordOtpEmailSend(email, existingSends, nowSec) {
   return next.length;
 }
 
+function pruneExpiredOtpProperties(nowSec, todayYmd) {
+  const now = nowSec !== undefined ? nowSec : Math.floor(Date.now() / 1000);
+  const today = todayYmd || todayJakartaYmd();
+  const validToday = validateDateYmd(today);
+  let yesterdayYmd = "";
+  if (validToday) {
+    const parts = validToday.split("-").map(Number);
+    const prevDate = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] - 1));
+    const yy = prevDate.getUTCFullYear();
+    const mm = String(prevDate.getUTCMonth() + 1).padStart(2, "0");
+    const dd = String(prevDate.getUTCDate()).padStart(2, "0");
+    yesterdayYmd = yy + "-" + mm + "-" + dd;
+  }
+
+  const props = PropertiesService.getScriptProperties();
+  const allProps = props.getProperties() || {};
+  const keys = Object.keys(allProps);
+  const emailCutoff = now - 86400;
+  let pruned = 0;
+
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k.indexOf("OTP_DAILY_") === 0) {
+      const ymd = k.slice("OTP_DAILY_".length);
+      if (!validateDateYmd(ymd) || (yesterdayYmd && ymd < yesterdayYmd)) {
+        props.deleteProperty(k);
+        pruned++;
+      }
+      continue;
+    }
+    if (k.indexOf("OTP_EM_") === 0) {
+      const raw = allProps[k];
+      let hasActiveTs = false;
+      try {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          for (let j = 0; j < arr.length; j++) {
+            const ts = arr[j];
+            if (typeof ts === "number" && Number.isFinite(ts) && ts > emailCutoff) {
+              hasActiveTs = true;
+              break;
+            }
+          }
+        }
+      } catch (e) {
+        hasActiveTs = false;
+      }
+      if (!hasActiveTs) {
+        props.deleteProperty(k);
+        pruned++;
+      }
+    }
+  }
+  return pruned;
+}
+
 function verifyRegistrationOtp(email, rawOtpCode) {
   const otpCode = String(rawOtpCode || "").trim();
   if (!/^\d{6}$/.test(otpCode)) {
@@ -2975,11 +3032,57 @@ function isWithinOutletSchedule(openTime, closeTime, nowMs) {
 
 function computeSessionOpenUntil(openTime, closeTime, nowMs, overrideCloseTime) {
   const now = nowMs !== undefined ? nowMs : Date.now();
-  const targetCloseStr = overrideCloseTime ? String(overrideCloseTime).trim() : String(closeTime || "").trim();
-  const close = parseHhMm(targetCloseStr);
-  if (!close) return null;
   const wib = getWibParts(now);
-  let candidateMs = Date.UTC(wib.year, wib.month - 1, wib.day, close.h, close.m, 0, 0) - 7 * 3600000;
+
+  // Override jam tutup khusus (lembur pada POST /outlets/:id/open): bila <= now, tutup lewat tengah malam besok
+  if (overrideCloseTime) {
+    const ovClose = parseHhMm(overrideCloseTime);
+    if (!ovClose) return null;
+    let candidateMs = Date.UTC(wib.year, wib.month - 1, wib.day, ovClose.h, ovClose.m, 0, 0) - 7 * 3600000;
+    if (candidateMs <= now) {
+      candidateMs += 86400000;
+    }
+    return new Date(candidateMs).toISOString();
+  }
+
+  const open = parseHhMm(openTime);
+  const close = parseHhMm(closeTime);
+  if (!close) return null;
+  const todayCloseMs = Date.UTC(wib.year, wib.month - 1, wib.day, close.h, close.m, 0, 0) - 7 * 3600000;
+
+  // Jadwal normal (open < close): JANGAN melompat +24 jam ke besok bila jam tutup hari ini sudah lewat
+  if (open && open.totalMin < close.totalMin) {
+    if (todayCloseMs <= now) return null;
+    return new Date(todayCloseMs).toISOString();
+  }
+
+  // Jadwal lintas tengah malam (close <= open, mis. 10:00 - 03:00): bila <= now, tutup keesokan harinya
+  let candidateMs = todayCloseMs;
+  if (candidateMs <= now) {
+    candidateMs += 86400000;
+  }
+  return new Date(candidateMs).toISOString();
+}
+
+function computeScheduleSyncOpenUntil(openTime, closeTime, nowMs) {
+  const now = nowMs !== undefined ? nowMs : Date.now();
+  const open = parseHhMm(openTime);
+  const close = parseHhMm(closeTime);
+  if (!open || !close) return "";
+  const wib = getWibParts(now);
+  const todayCloseMs = Date.UTC(wib.year, wib.month - 1, wib.day, close.h, close.m, 0, 0) - 7 * 3600000;
+
+  // Jadwal normal (open < close): bila jam tutup baru hari ini sudah terlewat, akhiri sesi buka aktif
+  if (open.totalMin < close.totalMin) {
+    return todayCloseMs <= now ? "" : new Date(todayCloseMs).toISOString();
+  }
+
+  // Jadwal lintas tengah malam (close <= open):
+  // Bila sekarang sudah di fase dini hari (wib < open) DAN close < open DAN jam tutup hari ini sudah lewat -> akhiri sesi
+  if (wib.totalMin < open.totalMin && close.totalMin < open.totalMin && todayCloseMs <= now) {
+    return "";
+  }
+  let candidateMs = todayCloseMs;
   if (candidateMs <= now) {
     candidateMs += 86400000;
   }
@@ -3126,14 +3229,13 @@ function verifyCashierPinHash(pin, salt, outletId, expectedHash) {
   return constantTimeEqual(computed, String(expectedHash || "").trim().toLowerCase());
 }
 
-function hasDuplicateActiveCashierPin(rows, outletId, plainPin, excludePinId) {
+function hasDuplicateCashierPin(rows, outletId, plainPin, excludePinId) {
   const cleanOutlet = String(outletId || "").trim().toLowerCase();
   const cleanExclude = String(excludePinId || "").trim();
   if (!cleanOutlet || !plainPin || !Array.isArray(rows)) return false;
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     if (cleanExclude && String(r.pin_id || "").trim() === cleanExclude) continue;
-    if (!toBool(r.is_active, false)) continue;
     if (String(r.outlet_id || "").trim().toLowerCase() !== cleanOutlet) continue;
     const salt = String(r.pin_salt || "").trim();
     const storedHash = String(r.pin_hash || "").trim();
@@ -3143,6 +3245,10 @@ function hasDuplicateActiveCashierPin(rows, outletId, plainPin, excludePinId) {
     }
   }
   return false;
+}
+
+function hasDuplicateActiveCashierPin(rows, outletId, plainPin, excludePinId) {
+  return hasDuplicateCashierPin(rows, outletId, plainPin, excludePinId);
 }
 
 function sanitizeCashierPin(row) {
@@ -3468,6 +3574,65 @@ function expirePendingOrdersForOutletInLock(ss, outletId, nowMs, preloadedOutlet
   return { rows: txRows, expiredAny: changed };
 }
 
+function expireStalePendingOrderIdsInLock(ss, targetOrderIds, nowMs) {
+  if (!Array.isArray(targetOrderIds) || targetOrderIds.length === 0) {
+    return { rows: null, expiredAny: false };
+  }
+  const idSet = {};
+  let hasTarget = false;
+  for (let i = 0; i < targetOrderIds.length; i++) {
+    const tid = String(targetOrderIds[i] || "").trim();
+    if (tid) {
+      idSet[tid] = true;
+      hasTarget = true;
+    }
+  }
+  if (!hasTarget) return { rows: null, expiredAny: false };
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(LOCK_TIMEOUT_MS)) {
+    return { rows: null, expiredAny: false };
+  }
+  try {
+    const outletRows = readOutletOpsSafe(ss);
+    const txRows = readRows(ss, "Transactions");
+    const now = nowMs !== undefined ? nowMs : Date.now();
+    const nowIso = new Date(now).toISOString();
+    let changed = false;
+    const touchedOutlets = {};
+
+    for (let i = 0; i < txRows.length; i++) {
+      const row = txRows[i];
+      const rid = String(row.id || "").trim();
+      if (!idSet[rid]) continue;
+      if (String(row.type || "IN") !== "IN") continue;
+      if (deriveOrderLifecycleStatus(row) !== "pending_confirmation") continue;
+      const deadlineMs = parseIsoMs(row.confirm_deadline);
+      if (deadlineMs > 0 && now > deadlineMs) {
+        row.order_status = "expired";
+        row.status = "Batal";
+        row.cancelled_at = nowIso;
+        row.cancel_reason = "Batas waktu konfirmasi kasir berakhir";
+        restoreTransactionResources(ss, row);
+        const oid = resolveOutletId(row.branch, outletRows);
+        if (oid) touchedOutlets[oid] = true;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      writeAllRows(ss, "Transactions", txRows);
+      const outletIds = Object.keys(touchedOutlets);
+      for (let j = 0; j < outletIds.length; j++) {
+        bumpOutletOrdersVersion(outletIds[j]);
+      }
+    }
+    return { rows: txRows, expiredAny: changed };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /* ========================== HTTP Entrypoints ========================== */
 
 function doGet() {
@@ -3656,7 +3821,16 @@ function doPost(e) {
         }
 
         const props = PropertiesService.getScriptProperties();
-        const dailyKey = otpDailyGlobalPropKey(todayJakartaYmd());
+        const todayYmd = todayJakartaYmd();
+        if (!cache.get("otp_props_pruned")) {
+          try {
+            pruneExpiredOtpProperties(nowSec, todayYmd);
+            cache.put("otp_props_pruned", "1", OTP_PROPS_PRUNE_INTERVAL_SEC);
+          } catch (pruneErr) {
+            logInternalError("pruneExpiredOtpProperties", pruneErr);
+          }
+        }
+        const dailyKey = otpDailyGlobalPropKey(todayYmd);
         const dailyCount = Number(props.getProperty(dailyKey) || "0") || 0;
         if (dailyCount >= OTP_DAILY_GLOBAL_LIMIT) {
           return fail(
@@ -4570,6 +4744,42 @@ function doPost(e) {
           });
         }
 
+        // Validasi status operasional outlet tujuan sebelum memotong ulang stok/voucher
+        const outletOpsRows = readRows(ss, "OutletOps");
+        const rowOutletId = resolveOutletId(row.branch, outletOpsRows);
+        if (outletOpsRows.length > 0 && rowOutletId) {
+          const matchedOutlet = outletOpsRows.find(function (r) {
+            return String(r.outlet_id || "").trim().toLowerCase() === rowOutletId;
+          });
+          if (matchedOutlet) {
+            const effStatus = computeOutletEffectiveStatus(matchedOutlet, nowMs);
+            if (effStatus !== "open") {
+              const holidayReason = effStatus === "holiday" ? String(matchedOutlet.holiday_reason || "") : "";
+              const outletMsg =
+                effStatus === "holiday"
+                  ? "Cabang sedang libur (" + (holidayReason || "tutup sementara") + "), pesanan tidak dapat diperpanjang."
+                  : effStatus === "preparing"
+                    ? "Cabang sedang persiapan buka dan belum menerima perpanjangan pesanan."
+                    : "Cabang sudah tutup saat ini, pesanan tidak dapat diperpanjang.";
+              return jsonResponse({
+                ok: false,
+                code: 409,
+                error_code: "OUTLET_NOT_OPEN",
+                error: outletMsg,
+                outlet_id: rowOutletId,
+                outlet_status: effStatus,
+                holiday_reason: holidayReason,
+                meta: {
+                  error_code: "OUTLET_NOT_OPEN",
+                  outlet_id: rowOutletId,
+                  outlet_status: effStatus,
+                  holiday_reason: holidayReason,
+                },
+              });
+            }
+          }
+        }
+
         // Jika sebelumnya sempat terkena lazy-expire (stok & voucher sudah dikembalikan), validasi & potong ulang secara atomik
         if (toBool(row.stock_restored, false)) {
           const rededuct = deductTransactionResources(ss, row, memberSess);
@@ -4585,7 +4795,8 @@ function doPost(e) {
           }
         }
 
-        const newDeadlineMs = nowMs + ORDER_EXTEND_DURATION_SEC * 1000;
+        const baseMs = deadlineMs > nowMs ? deadlineMs : nowMs;
+        const newDeadlineMs = baseMs + ORDER_EXTEND_DURATION_SEC * 1000;
         row.order_status = "pending_confirmation";
         row.status = "Proses";
         row.cancelled_at = "";
@@ -4594,9 +4805,9 @@ function doPost(e) {
         row.confirm_extended_count = extCount + 1;
 
         writeAllRows(ss, "Transactions", rows);
-        const rowOutletId = resolveOutletId(row.branch, readOutletOpsSafe(ss));
-        if (rowOutletId) {
-          bumpOutletOrdersVersion(rowOutletId, newDeadlineMs);
+        const bumpOutletId = rowOutletId || resolveOutletId(row.branch, readOutletOpsSafe(ss));
+        if (bumpOutletId) {
+          bumpOutletOrdersVersion(bumpOutletId, newDeadlineMs);
         }
         appendAudit(
           ss,
@@ -4652,13 +4863,21 @@ function doPost(e) {
               if (idx < 0) return fail(404, "Cabang tidak ditemukan");
               const nowMs = Date.now();
               const nowIso = new Date(nowMs).toISOString();
+              if (!closeOverride && !parseHhMm(rows[idx].close_time)) {
+                return fail(400, "Jam tutup cabang tidak valid");
+              }
               const openUntil = computeSessionOpenUntil(
                 rows[idx].open_time,
                 rows[idx].close_time,
                 nowMs,
                 closeOverride || null
               );
-              if (!openUntil) return fail(400, "Jam tutup cabang tidak valid");
+              if (!openUntil) {
+                return fail(
+                  400,
+                  "Jam tutup reguler hari ini sudah terlewati. Isi jam tutup sementara (lembur) atau perbarui jadwal reguler."
+                );
+              }
               rows[idx].session_open_until = openUntil;
               rows[idx].opened_at = nowIso;
               rows[idx].opened_by = actorLabel;
@@ -4681,8 +4900,12 @@ function doPost(e) {
               return fail(400, "Alasan libur wajib diisi (2-120 karakter)");
             }
             const rawDate = body.holiday_date ? String(body.holiday_date).trim() : "";
-            if (rawDate && !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
-              return fail(400, "Format holiday_date harus YYYY-MM-DD");
+            let validHolidayDate = "";
+            if (rawDate) {
+              validHolidayDate = validateDateYmd(rawDate) || "";
+              if (!validHolidayDate) {
+                return fail(400, "Tanggal holiday_date tidak valid (gunakan YYYY-MM-DD yang nyata)");
+              }
             }
             return withLock(function () {
               seedDefaultOutletOps(ss);
@@ -4695,7 +4918,7 @@ function doPost(e) {
               const nowIso = new Date(nowMs).toISOString();
               rows[idx].is_holiday = true;
               rows[idx].holiday_reason = reason;
-              rows[idx].holiday_date = rawDate;
+              rows[idx].holiday_date = validHolidayDate;
               rows[idx].session_open_until = "";
               rows[idx].updated_at = nowIso;
               rows[idx].updated_by = actorLabel;
@@ -4750,13 +4973,11 @@ function doPost(e) {
               rows[idx].open_time = openParsed.formatted;
               rows[idx].close_time = closeParsed.formatted;
               if (wasOpen) {
-                const syncedUntil = computeSessionOpenUntil(
+                rows[idx].session_open_until = computeScheduleSyncOpenUntil(
                   openParsed.formatted,
                   closeParsed.formatted,
-                  nowMs,
-                  null
+                  nowMs
                 );
-                if (syncedUntil) rows[idx].session_open_until = syncedUntil;
               }
               rows[idx].updated_at = nowIso;
               rows[idx].updated_by = actorLabel;
@@ -4802,7 +5023,14 @@ function doPost(e) {
     if (endpoint === "/announcements" && method === "GET") {
       const memberSess = token ? verifySession(ss, token, "member") : null;
       const memberEmail = memberSess ? memberSess.email : null;
-      const custPhone = body.phone ? normalizePhone(body.phone) : "";
+      let custPhone = body.phone ? normalizePhone(body.phone) || "" : "";
+      if (!memberSess && custPhone) {
+        const users = readRows(ss, "Users");
+        if (hasDuplicatePhone(users, custPhone, -1)) {
+          // Abaikan nomor HP member terdaftar pada permintaan tanpa sesi agar riwayat voucher member tidak bocor
+          custPhone = "";
+        }
+      }
       const voucherPhones = collectVoucherPhones(memberSess, custPhone);
       const nowMs = Date.now();
       const rows = readRows(ss, "Announcements");
@@ -4824,7 +5052,14 @@ function doPost(e) {
     if (endpoint === "/vouchers" && method === "GET") {
       const memberSess = token ? verifySession(ss, token, "member") : null;
       const memberEmail = memberSess ? memberSess.email : null;
-      const custPhone = body.phone ? normalizePhone(body.phone) : "";
+      let custPhone = body.phone ? normalizePhone(body.phone) || "" : "";
+      if (!memberSess && custPhone) {
+        const users = readRows(ss, "Users");
+        if (hasDuplicatePhone(users, custPhone, -1)) {
+          // Abaikan nomor HP member terdaftar pada permintaan tanpa sesi agar riwayat voucher member tidak bocor
+          custPhone = "";
+        }
+      }
       const voucherPhones = collectVoucherPhones(memberSess, custPhone);
       const nowMs = Date.now();
       const vouchers = readRows(ss, "Vouchers");
@@ -5329,8 +5564,8 @@ function doPost(e) {
         return fail(429, "Terlalu banyak permintaan pelacakan. Coba lagi dalam 1 menit.");
       }
 
-      const rows = readRows(ss, "Transactions");
-      const found = rows.find(function (t) {
+      let rows = readRows(ss, "Transactions");
+      let found = rows.find(function (t) {
         if (String(t.id || "") !== id) return false;
         if (String(t.type || "IN") !== "IN") return false;
         const emailMatch = contactEmail && String(t.user_email || "").toLowerCase() === contactEmail;
@@ -5340,6 +5575,22 @@ function doPost(e) {
       if (!found) {
         recordLookupFailure(failRl);
         return fail(404, "Pesanan tidak ditemukan");
+      }
+
+      // Lazy expiration di sisi pelanggan bila tablet kasir sedang offline
+      const nowLookupMs = Date.now();
+      if (deriveOrderLifecycleStatus(found) === "pending_confirmation") {
+        const dlMs = parseIsoMs(found.confirm_deadline);
+        if (dlMs > 0 && nowLookupMs > dlMs) {
+          const expRes = expireStalePendingOrderIdsInLock(ss, [found.id], nowLookupMs);
+          if (expRes && Array.isArray(expRes.rows)) {
+            rows = expRes.rows;
+            const refreshed = rows.find(function (t) {
+              return String(t.id || "") === id && String(t.type || "IN") === "IN";
+            });
+            if (refreshed) found = refreshed;
+          }
+        }
       }
 
       const formatted = formatTransactionOut(found);
@@ -5375,7 +5626,26 @@ function doPost(e) {
       if (authRes.blocked) return fail(403, "Akun diblokir");
       if (!authRes.session) return fail(401, "Sesi berakhir atau tidak terautentikasi");
       const memberSess = authRes.session;
-      const rows = readRows(ss, "Transactions");
+      let rows = readRows(ss, "Transactions");
+      const nowMyMs = Date.now();
+      const staleIds = [];
+      for (let i = 0; i < rows.length; i++) {
+        const t = rows[i];
+        if (String(t.user_email || "").toLowerCase() !== memberSess.email) continue;
+        if (String(t.type || "IN") !== "IN") continue;
+        if (deriveOrderLifecycleStatus(t) === "pending_confirmation") {
+          const dlMs = parseIsoMs(t.confirm_deadline);
+          if (dlMs > 0 && nowMyMs > dlMs) {
+            staleIds.push(t.id);
+          }
+        }
+      }
+      if (staleIds.length > 0) {
+        const expRes = expireStalePendingOrderIdsInLock(ss, staleIds, nowMyMs);
+        if (expRes && Array.isArray(expRes.rows)) {
+          rows = expRes.rows;
+        }
+      }
       const mine = rows
         .filter(function (t) {
           return String(t.user_email || "").toLowerCase() === memberSess.email && String(t.type || "IN") === "IN";
@@ -5646,6 +5916,12 @@ function doPost(e) {
         };
         rows.unshift(tx);
         writeAllRows(ss, "Transactions", rows);
+        if (txType === "IN" && branch) {
+          const createdOutletId = resolveOutletId(branch, readOutletOpsSafe(ss));
+          if (createdOutletId) {
+            bumpOutletOrdersVersion(createdOutletId);
+          }
+        }
         appendAudit(ss, adminSess.email, "CREATE", "Transactions:" + tx.id, "SUCCESS", txType + " Rp " + amount);
         return ok({ item: formatTransactionOut(tx) });
       });
@@ -5664,6 +5940,9 @@ function doPost(e) {
           if (currentStatus !== "Proses") {
             return fail(409, "Transaksi final (" + currentStatus + ") tidak dapat diubah");
           }
+
+          const outletRows = readOutletOpsSafe(ss);
+          const prevOutletId = resolveOutletId(rows[idx].branch, outletRows);
 
           let statusChanged = false;
           if (body.status !== undefined) {
@@ -5697,9 +5976,12 @@ function doPost(e) {
           }
 
           writeAllRows(ss, "Transactions", rows);
-          const txOutletId = resolveOutletId(rows[idx].branch, readOutletOpsSafe(ss));
-          if (txOutletId) {
-            bumpOutletOrdersVersion(txOutletId);
+          const nextOutletId = resolveOutletId(rows[idx].branch, outletRows);
+          if (prevOutletId) {
+            bumpOutletOrdersVersion(prevOutletId);
+          }
+          if (nextOutletId && nextOutletId !== prevOutletId) {
+            bumpOutletOrdersVersion(nextOutletId);
           }
           appendAudit(
             ss,

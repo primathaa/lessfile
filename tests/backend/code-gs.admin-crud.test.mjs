@@ -9,7 +9,10 @@ function bootAdmin() {
     email: "owner@example.test",
     password: "OwnerPass123!",
   });
-  assert.equal(env.callApi("/outlets/colomadu/open", "POST", {}, login.token).code, 200);
+  assert.equal(
+    env.callApi("/outlets/colomadu/open", "POST", { close_time_override: "23:59" }, login.token).code,
+    200
+  );
   return { env, token: login.token };
 }
 

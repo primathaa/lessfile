@@ -231,6 +231,16 @@ export function createGasEnv({ forceLockFail = false, throwOnRead = false } = {}
         getProperty(key) {
           return propsStore.has(key) ? propsStore.get(key) : null;
         },
+        getProperties() {
+          const out = {};
+          for (const [k, v] of propsStore.entries()) {
+            out[k] = v;
+          }
+          return out;
+        },
+        getKeys() {
+          return Array.from(propsStore.keys());
+        },
         setProperty(key, val) {
           propsStore.set(key, String(val));
         },
@@ -419,6 +429,9 @@ export function createGasEnv({ forceLockFail = false, throwOnRead = false } = {}
     },
     advanceClockMs(ms) {
       clockOffsetMs += ms;
+    },
+    setClockMs(targetEpochMs) {
+      clockOffsetMs = targetEpochMs - Date.now();
     },
     clearCache() {
       cacheStore.clear();

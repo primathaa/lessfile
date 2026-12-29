@@ -326,9 +326,14 @@ async function main() {
   );
   assert.equal(annRes.ok, true);
 
-  // Open all default outlets in QA harness so storefront checkout verifies open-outlet flow
+  // Open all default outlets in QA harness (using close_time_override so QA passes 24/7 regardless of WIB hour)
   for (const outletId of ['colomadu', 'kartasura', 'baturan']) {
-    const openRes = gas.callApi(`/outlets/${outletId}/open`, 'POST', {}, ownerLogin.token);
+    const openRes = gas.callApi(
+      `/outlets/${outletId}/open`,
+      'POST',
+      { close_time_override: '23:59' },
+      ownerLogin.token,
+    );
     assert.equal(openRes.ok, true);
   }
 

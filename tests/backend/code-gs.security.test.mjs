@@ -55,7 +55,10 @@ function setupReadyEnv() {
   assert.equal(p2.ok, true);
 
   // Open Colomadu outlet & default legacy test POST /transactions calls to valid open branch
-  assert.equal(env.callApi("/outlets/colomadu/open", "POST", {}, login.token).code, 200);
+  assert.equal(
+    env.callApi("/outlets/colomadu/open", "POST", { close_time_override: "23:59" }, login.token).code,
+    200
+  );
   const rawCallApi = env.callApi;
   env.callApi = (endpoint, method = "GET", body = {}, token = "") => {
     if (
