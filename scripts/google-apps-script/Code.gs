@@ -142,14 +142,19 @@ const SESSION_CACHE_TTL_SEC = 21600; // 6 jam (batas aman CacheService)
 const MAX_SESSION_ROWS = 500;
 const MAX_SESSIONS_PER_ACCOUNT = 5;
 const REVOKED_MARKER_TTL_SEC = 600; // 10 menit anti zombie session
-const CASHIER_LOGIN_RL_WINDOW_SEC = 900; // 15 menit
-const CASHIER_LOGIN_RL_MAX_FAILS = 5;
+const CASHIER_LOGIN_RL_WINDOW_SEC = 900; // 15 menit (per client & per cabang)
+const CASHIER_LOGIN_RL_MAX_FAILS = 5; // maks 5 gagal per (outlet, client) / 15 menit
+const CASHIER_LOGIN_OUTLET_RL_MAX_FAILS = 15; // maks 15 gagal per cabang / 15 menit (anti bypass client_id)
+const CASHIER_LOGIN_GLOBAL_RL_WINDOW_SEC = 60; // 1 menit (lintas cabang)
+const CASHIER_LOGIN_GLOBAL_RL_MAX_FAILS = 30; // maks 30 gagal global kasir / 1 menit
 const PUBLIC_OUTLETS_CACHE_TTL_SEC = 20; // 20 detik cache status outlet publik
-const OUTLET_VERSION_TTL_SEC = 21600; // 6 jam cache versi polling cabang
+const OUTLET_VERSION_TTL_SEC = 21600; // 6 jam cache versi polling & konfigurasi outlet cabang
 const ORDER_CONFIRM_TIMEOUT_SEC = 300; // 5 menit batas konfirmasi kasir
 const ORDER_EXTEND_DURATION_SEC = 180; // +3 menit perpanjangan pelanggan
 const ORDER_EXTEND_GRACE_SEC = 60; // 60 detik masa tenggang pasca-expired
 const ORDER_EXTEND_MAX_COUNT = 1;
+const EXTEND_WAIT_RL_WINDOW_SEC = 900; // 15 menit anti probing /extend-wait
+const EXTEND_WAIT_RL_MAX_ATTEMPTS = 10; // maks 10 percobaan per orderId & per kontak / 15 menit
 const DEFAULT_OUTLETS = [
   {
     outlet_id: "colomadu",
@@ -190,8 +195,15 @@ const OTP_RESEND_COOLDOWN_SEC = 60; // 60 detik
 const OTP_MAX_SENDS_PER_EMAIL_DAY = 3; // maks 3x kirim per email per 24 jam
 const OTP_MAX_VERIFY_ATTEMPTS = 5; // maks 5x salah sebelum hangus
 const OTP_DAILY_GLOBAL_LIMIT = 85; // cadangan aman dari limit gratis MailApp 100/hari
-const LOOKUP_RL_WINDOW_SEC = 900; // 15 menit
-const LOOKUP_RL_MAX_ATTEMPTS = 10;
+const OTP_REQ_RL_WINDOW_SEC = 60; // 1 menit (batas global request OTP)
+const OTP_REQ_RL_GLOBAL_MAX = 10; // maks 10 permintaan OTP/menit global
+const OTP_REQ_RL_KEY_WINDOW_SEC = 300; // 5 menit (batas per email/HP anti enumeration)
+const OTP_REQ_RL_KEY_MAX = 5; // maks 5 permintaan per email/HP dalam 5 menit
+const LOOKUP_RL_WINDOW_SEC = 900; // 15 menit (anti brute-force lookup gagal)
+const LOOKUP_RL_MAX_ATTEMPTS = 10; // maks 10x lookup gagal per kontak & per orderId / 15 menit
+const LOOKUP_POLL_RL_WINDOW_SEC = 60; // 1 menit (plafon polling wajar)
+const LOOKUP_POLL_RL_PAIR_MAX = 30; // maks 30 req/menit per kombinasi (kontak, orderId)
+const LOOKUP_POLL_RL_GLOBAL_MAX = 300; // maks 300 req/menit global
 const ORDER_RL_WINDOW_SEC = 60; // 1 menit
 const ORDER_RL_PHONE_MAX = 8;
 const ORDER_RL_GLOBAL_MAX = 60;
@@ -1171,6 +1183,9 @@ function setupInitialCashierPin(outletId, staffName, pin) {
   if (!lock.tryLock(LOCK_TIMEOUT_MS)) throw new Error("Gagal memperoleh lock");
   try {
     const rows = readRows(ss, "CashierPins");
+    if (hasDuplicateActiveCashierPin(rows, resolvedOutlet, cleanPin, "")) {
+      throw new Error("PIN sudah digunakan oleh staf lain di cabang ini");
+    }
     const nowIso = new Date().toISOString();
     const salt = randomHex(16);
     const pinHash = hashCashierPin(cleanPin, salt, resolvedOutlet);
@@ -1856,15 +1871,78 @@ function recordGlobalLoginFailure(rlKey, prevCount) {
   CacheService.getScriptCache().put(rlKey, String((prevCount || 0) + 1), LOGIN_GLOBAL_RL_WINDOW_SEC);
 }
 
-function checkAndIncrementLookupRateLimit(normalizedContact, txId) {
+function checkLookupFailureRateLimit(normalizedContact, txId) {
   const cache = CacheService.getScriptCache();
-  const contactKey = "rl_lookup_c_" + sha256Hex(String(normalizedContact || "").trim().toLowerCase());
-  const idKey = "rl_lookup_i_" + sha256Hex(String(txId || "").trim().toUpperCase());
+  const contactKey = "rl_lookup_fail_c_" + sha256Hex(String(normalizedContact || "").trim().toLowerCase());
+  const idKey = "rl_lookup_fail_i_" + sha256Hex(String(txId || "").trim().toUpperCase());
   const cCount = Number(cache.get(contactKey) || "0") || 0;
   const iCount = Number(cache.get(idKey) || "0") || 0;
-  if (cCount >= LOOKUP_RL_MAX_ATTEMPTS || iCount >= LOOKUP_RL_MAX_ATTEMPTS) return false;
-  cache.put(contactKey, String(cCount + 1), LOOKUP_RL_WINDOW_SEC);
-  cache.put(idKey, String(iCount + 1), LOOKUP_RL_WINDOW_SEC);
+  return {
+    contactKey: contactKey,
+    contactCount: cCount,
+    idKey: idKey,
+    idCount: iCount,
+    blocked: cCount >= LOOKUP_RL_MAX_ATTEMPTS || iCount >= LOOKUP_RL_MAX_ATTEMPTS,
+  };
+}
+
+function recordLookupFailure(failRl) {
+  if (!failRl) return;
+  const cache = CacheService.getScriptCache();
+  cache.put(failRl.contactKey, String((failRl.contactCount || 0) + 1), LOOKUP_RL_WINDOW_SEC);
+  cache.put(failRl.idKey, String((failRl.idCount || 0) + 1), LOOKUP_RL_WINDOW_SEC);
+}
+
+function checkLookupPollRateLimit(normalizedContact, txId) {
+  const cache = CacheService.getScriptCache();
+  const globalKey = "rl_lookup_poll_global";
+  const gCount = Number(cache.get(globalKey) || "0") || 0;
+  if (gCount >= LOOKUP_POLL_RL_GLOBAL_MAX) return false;
+
+  const pairSubj = String(normalizedContact || "").trim().toLowerCase() + ":" + String(txId || "").trim().toUpperCase();
+  const pairKey = "rl_lookup_poll_p_" + sha256Hex(pairSubj);
+  const pCount = Number(cache.get(pairKey) || "0") || 0;
+  if (pCount >= LOOKUP_POLL_RL_PAIR_MAX) return false;
+
+  cache.put(globalKey, String(gCount + 1), LOOKUP_POLL_RL_WINDOW_SEC);
+  cache.put(pairKey, String(pCount + 1), LOOKUP_POLL_RL_WINDOW_SEC);
+  return true;
+}
+
+function checkAndIncrementLookupRateLimit(normalizedContact, txId) {
+  const failRl = checkLookupFailureRateLimit(normalizedContact, txId);
+  if (failRl.blocked) return false;
+  if (!checkLookupPollRateLimit(normalizedContact, txId)) return false;
+  return true;
+}
+
+function checkOtpRequestRateLimit(email, phone) {
+  const cache = CacheService.getScriptCache();
+  const globalKey = "rl_otp_req_global";
+  const gCount = Number(cache.get(globalKey) || "0") || 0;
+  if (gCount >= OTP_REQ_RL_GLOBAL_MAX) return false;
+
+  const emailKey = email ? "rl_otp_req_e_" + sha256Hex(String(email).trim().toLowerCase()) : null;
+  const phoneKey = phone ? "rl_otp_req_p_" + sha256Hex(String(phone).trim()) : null;
+  const eCount = emailKey ? Number(cache.get(emailKey) || "0") || 0 : 0;
+  const pCount = phoneKey ? Number(cache.get(phoneKey) || "0") || 0 : 0;
+  if (eCount >= OTP_REQ_RL_KEY_MAX || pCount >= OTP_REQ_RL_KEY_MAX) return false;
+
+  cache.put(globalKey, String(gCount + 1), OTP_REQ_RL_WINDOW_SEC);
+  if (emailKey) cache.put(emailKey, String(eCount + 1), OTP_REQ_RL_KEY_WINDOW_SEC);
+  if (phoneKey) cache.put(phoneKey, String(pCount + 1), OTP_REQ_RL_KEY_WINDOW_SEC);
+  return true;
+}
+
+function checkAndIncrementExtendWaitRateLimit(orderId, contactKey) {
+  const cache = CacheService.getScriptCache();
+  const idKey = "rl_ext_i_" + sha256Hex(String(orderId || "").trim().toUpperCase());
+  const cKey = "rl_ext_c_" + sha256Hex(String(contactKey || "anon").trim().toLowerCase());
+  const iCount = Number(cache.get(idKey) || "0") || 0;
+  const cCount = Number(cache.get(cKey) || "0") || 0;
+  if (iCount >= EXTEND_WAIT_RL_MAX_ATTEMPTS || cCount >= EXTEND_WAIT_RL_MAX_ATTEMPTS) return false;
+  cache.put(idKey, String(iCount + 1), EXTEND_WAIT_RL_WINDOW_SEC);
+  cache.put(cKey, String(cCount + 1), EXTEND_WAIT_RL_WINDOW_SEC);
   return true;
 }
 
@@ -3048,6 +3126,25 @@ function verifyCashierPinHash(pin, salt, outletId, expectedHash) {
   return constantTimeEqual(computed, String(expectedHash || "").trim().toLowerCase());
 }
 
+function hasDuplicateActiveCashierPin(rows, outletId, plainPin, excludePinId) {
+  const cleanOutlet = String(outletId || "").trim().toLowerCase();
+  const cleanExclude = String(excludePinId || "").trim();
+  if (!cleanOutlet || !plainPin || !Array.isArray(rows)) return false;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (cleanExclude && String(r.pin_id || "").trim() === cleanExclude) continue;
+    if (!toBool(r.is_active, false)) continue;
+    if (String(r.outlet_id || "").trim().toLowerCase() !== cleanOutlet) continue;
+    const salt = String(r.pin_salt || "").trim();
+    const storedHash = String(r.pin_hash || "").trim();
+    if (!salt || !storedHash) continue;
+    if (verifyCashierPinHash(plainPin, salt, cleanOutlet, storedHash)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function sanitizeCashierPin(row) {
   const outletId = String(row.outlet_id || "").trim().toLowerCase();
   return {
@@ -3062,18 +3159,47 @@ function sanitizeCashierPin(row) {
 }
 
 function checkCashierLoginRateLimit(outletId, clientId) {
-  const subj = String(outletId || "").trim().toLowerCase() + ":" + String(clientId || "anon").trim().toLowerCase();
-  const key = "rl_cashier_" + sha256Hex(subj);
-  const raw = CacheService.getScriptCache().get(key);
-  const count = raw ? Number(raw) || 0 : 0;
-  return { key: key, count: count, blocked: count >= CASHIER_LOGIN_RL_MAX_FAILS };
+  const cache = CacheService.getScriptCache();
+  const cleanOutlet = String(outletId || "").trim().toLowerCase();
+  const cleanClient = String(clientId || "anon").trim().toLowerCase();
+  const clientKey = "rl_cashier_" + sha256Hex(cleanOutlet + ":" + cleanClient);
+  const outletKey = "rl_cashier_outlet_" + sha256Hex(cleanOutlet);
+  const globalKey = "rl_cashier_global";
+  const clientCount = Number(cache.get(clientKey) || "0") || 0;
+  const outletCount = Number(cache.get(outletKey) || "0") || 0;
+  const globalCount = Number(cache.get(globalKey) || "0") || 0;
+  const blocked =
+    clientCount >= CASHIER_LOGIN_RL_MAX_FAILS ||
+    outletCount >= CASHIER_LOGIN_OUTLET_RL_MAX_FAILS ||
+    globalCount >= CASHIER_LOGIN_GLOBAL_RL_MAX_FAILS;
+  return {
+    key: clientKey,
+    count: clientCount,
+    outletKey: outletKey,
+    outletCount: outletCount,
+    globalKey: globalKey,
+    globalCount: globalCount,
+    blocked: blocked,
+  };
 }
 
-function recordCashierLoginFailure(rlKey, prevCount) {
-  CacheService.getScriptCache().put(rlKey, String((prevCount || 0) + 1), CASHIER_LOGIN_RL_WINDOW_SEC);
+function recordCashierLoginFailure(rlOrKey, prevCount) {
+  const cache = CacheService.getScriptCache();
+  if (rlOrKey && typeof rlOrKey === "object") {
+    cache.put(rlOrKey.key, String((rlOrKey.count || 0) + 1), CASHIER_LOGIN_RL_WINDOW_SEC);
+    if (rlOrKey.outletKey) {
+      cache.put(rlOrKey.outletKey, String((rlOrKey.outletCount || 0) + 1), CASHIER_LOGIN_RL_WINDOW_SEC);
+    }
+    if (rlOrKey.globalKey) {
+      cache.put(rlOrKey.globalKey, String((rlOrKey.globalCount || 0) + 1), CASHIER_LOGIN_GLOBAL_RL_WINDOW_SEC);
+    }
+    return;
+  }
+  cache.put(rlOrKey, String((prevCount || 0) + 1), CASHIER_LOGIN_RL_WINDOW_SEC);
 }
 
 function clearCashierLoginRateLimit(rlKey) {
+  // Hanya hapus counter per (outletId, clientId); counter per-cabang & global tetap dipertahankan
   CacheService.getScriptCache().remove(rlKey);
 }
 
@@ -3126,8 +3252,27 @@ function invalidatePublicOutletsCache(outletId) {
   const cache = CacheService.getScriptCache();
   cache.remove("pub_outlets_status");
   if (outletId) {
-    cache.remove("OUTLET_STAT_" + String(outletId).trim().toLowerCase());
+    const clean = String(outletId).trim().toLowerCase();
+    cache.remove("OUTLET_ROW_" + clean);
+    cache.remove("OUTLET_STAT_" + clean);
   }
+}
+
+function serializeOutletRowForCache(row) {
+  if (!row) return null;
+  return {
+    outlet_id: String(row.outlet_id || "").trim().toLowerCase(),
+    open_time: cellToHm(row.open_time) || "10:00",
+    close_time: cellToHm(row.close_time) || "22:00",
+    session_open_until: cellToIso(row.session_open_until),
+    opened_at: cellToIso(row.opened_at),
+    opened_by: String(row.opened_by || ""),
+    is_holiday: toBool(row.is_holiday, false),
+    holiday_reason: String(row.holiday_reason || ""),
+    holiday_date: cellToYmd(row.holiday_date),
+    updated_at: cellToIso(row.updated_at),
+    updated_by: String(row.updated_by || ""),
+  };
 }
 
 function bumpOutletOrdersVersion(outletId, maybeDeadlineMs) {
@@ -3148,14 +3293,12 @@ function bumpOutletOrdersVersion(outletId, maybeDeadlineMs) {
   return nextVer;
 }
 
-function deductTransactionResources(ss, tx) {
+function deductTransactionResources(ss, tx, memberSess) {
   if (!toBool(tx.stock_restored, false)) return { ok: true };
+
+  // Fase 1: Validasi seluruh stok produk & voucher terlebih dahulu SEBELUM menulis perubahan apa pun
   const items = parseItemsJson(tx.items_json);
-  if (items.length === 0) {
-    tx.stock_restored = "";
-    return { ok: true };
-  }
-  const products = readRows(ss, "Products");
+  const products = items.length > 0 ? readRows(ss, "Products") : [];
   const prodByCode = {};
   for (let i = 0; i < products.length; i++) {
     const nc = normalizeMenuCode(products[i].code);
@@ -3172,33 +3315,140 @@ function deductTransactionResources(ss, tx) {
     const c = codes[i];
     const prod = prodByCode[c];
     if (!prod || String(prod.status || "Aktif") !== "Aktif") {
-      return { ok: false, error: "Produk sudah tidak tersedia: " + c };
+      return { ok: false, error_code: "OUT_OF_STOCK", error: "Produk sudah tidak tersedia: " + c };
     }
     const curStock = Math.max(0, Number(prod.stock) || 0);
     if (curStock < qtyByCode[c]) {
-      return { ok: false, error: "Stok tidak mencukupi untuk mengaktifkan kembali pesanan: " + prod.name };
+      return {
+        ok: false,
+        error_code: "OUT_OF_STOCK",
+        error: "Stok tidak mencukupi untuk mengaktifkan kembali pesanan: " + prod.name,
+      };
     }
   }
-  const nowIso = new Date().toISOString();
-  for (let i = 0; i < codes.length; i++) {
-    const c = codes[i];
-    const prod = prodByCode[c];
-    prod.stock = Math.max(0, Number(prod.stock) || 0) - qtyByCode[c];
-    prod.updated_at = nowIso;
+
+  const vCode = String(tx.voucher_code || "").trim().toUpperCase();
+  let voucherEval = null;
+  let custPhones = [];
+  let txEmail = "";
+  if (vCode) {
+    txEmail = validateEmail(tx.user_email) || "";
+    const txPhone = normalizePhone(tx.user_phone);
+    const effectiveMemberSess = memberSess || (txEmail ? { email: txEmail } : null);
+    custPhones = collectVoucherPhones(memberSess, txPhone || "");
+    if (txEmail) {
+      const users = readRows(ss, "Users");
+      const matchedUser = users.find(function (u) {
+        return String(u.email || "").trim().toLowerCase() === txEmail;
+      });
+      if (matchedUser && matchedUser.phone) {
+        const uPhone = normalizePhone(matchedUser.phone);
+        if (uPhone && custPhones.indexOf(uPhone) < 0) {
+          custPhones.push(uPhone);
+        }
+      }
+    }
+    voucherEval = evaluateVoucherServer(ss, {
+      code: vCode,
+      subtotal: Math.max(0, Number(tx.subtotal) || 0),
+      memberSess: effectiveMemberSess,
+      custPhones: custPhones,
+      custEmail: txEmail,
+    });
+    if (!voucherEval.ok) {
+      return {
+        ok: false,
+        error_code: "VOUCHER_NO_LONGER_AVAILABLE",
+        reason: voucherEval.reason || "",
+        error:
+          voucherEval.message ||
+          "Voucher pada pesanan ini sudah tidak tersedia atau kuotanya telah habis",
+      };
+    }
   }
-  writeAllRows(ss, "Products", products);
+
+  // Fase 2: Terapkan pemotongan stok & kuota voucher secara konsisten (hanya bila semua validasi lulus)
+  const nowIso = new Date().toISOString();
+  if (codes.length > 0) {
+    for (let i = 0; i < codes.length; i++) {
+      const c = codes[i];
+      const prod = prodByCode[c];
+      prod.code = c;
+      prod.stock = Math.max(0, Number(prod.stock) || 0) - qtyByCode[c];
+      prod.updated_at = nowIso;
+    }
+    writeAllRows(ss, "Products", products);
+  }
+
+  if (vCode && voucherEval) {
+    const allVouchers = voucherEval.allVouchers || readRows(ss, "Vouchers");
+    const allAnns = voucherEval.allAnnouncements || readRows(ss, "Announcements");
+    const allRedemptions = voucherEval.allRedemptions || readRows(ss, "VoucherRedemptions");
+
+    let vRow = voucherEval.voucher;
+    if (!vRow && voucherEval.announcement) {
+      vRow = buildVoucherRowFromAnnouncement(voucherEval.announcement, null);
+      allVouchers.unshift(vRow);
+    }
+
+    if (vRow) {
+      const nextUsed = Math.max(0, Number(vRow.used_count) || 0) + 1;
+      const maxUses = Math.max(0, Number(vRow.max_uses) || 0);
+      vRow.used_count = nextUsed;
+      vRow.updated_at = nowIso;
+      if (maxUses > 0 && nextUsed >= maxUses) {
+        vRow.status = "Habis";
+      }
+      writeAllRows(ss, "Vouchers", allVouchers);
+
+      if (voucherEval.announcement) {
+        voucherEval.announcement.used_count = nextUsed;
+        if (maxUses > 0 && nextUsed >= maxUses) {
+          voucherEval.announcement.voucher_status = "Habis";
+          voucherEval.announcement.active = false;
+        }
+        writeAllRows(ss, "Announcements", allAnns);
+      }
+    }
+
+    const customerKey = buildCustomerKey(custPhones, txEmail);
+    const redemptionAnnId =
+      (voucherEval.announcement && voucherEval.announcement.id) ||
+      (vRow && vRow.announcement_id) ||
+      "";
+    const txId = String(tx.id || "").trim();
+    const alreadyRecorded = allRedemptions.some(function (r) {
+      return txId && String(r.order_id || "").trim() === txId;
+    });
+    if (!alreadyRecorded) {
+      allRedemptions.unshift({
+        id: uniqueId("VRD"),
+        voucher_code: vCode,
+        announcement_id: String(redemptionAnnId || ""),
+        order_id: txId,
+        customer_key: customerKey || normalizePhone(tx.user_phone) || txEmail || String(tx.user_name || ""),
+        redeemed_at: nowIso,
+      });
+      writeAllRows(ss, "VoucherRedemptions", allRedemptions);
+    }
+  }
+
   tx.stock_restored = "";
   return { ok: true };
 }
 
-function expirePendingOrdersForOutletInLock(ss, outletId, nowMs) {
+function expirePendingOrdersForOutletInLock(ss, outletId, nowMs, preloadedOutletRows) {
+  const outletRows =
+    Array.isArray(preloadedOutletRows) && preloadedOutletRows.length > 0
+      ? preloadedOutletRows
+      : readOutletOpsSafe(ss);
   const txRows = readRows(ss, "Transactions");
   const nowIso = new Date(nowMs).toISOString();
   let changed = false;
   for (let i = 0; i < txRows.length; i++) {
     const row = txRows[i];
     if (String(row.type || "IN") !== "IN") continue;
-    if (resolveOutletId(row.branch) !== outletId) continue;
+    if (resolveOutletId(row.branch, outletRows) !== outletId) continue;
     const lifecycle = deriveOrderLifecycleStatus(row);
     if (lifecycle !== "pending_confirmation") continue;
     const deadlineMs = parseIsoMs(row.confirm_deadline);
@@ -3344,6 +3594,11 @@ function doPost(e) {
       }
       const secret = getTokenSecret();
       if (!secret) return fail(500, "Konfigurasi keamanan server belum lengkap");
+
+      // Rate limit global (per menit) & per email/HP SEBELUM membaca sheet Users (anti spam kuota & anti enumeration)
+      if (!checkOtpRequestRateLimit(email, phone)) {
+        return fail(429, "Terlalu banyak permintaan kode OTP. Coba lagi beberapa saat lagi.");
+      }
 
       const preUsers = readRows(ss, "Users");
       if (preUsers.some(function (u) { return String(u.email || "").toLowerCase() === email; })) {
@@ -3927,7 +4182,7 @@ function doPost(e) {
       if (!matchedPin) {
         // Constant-work dummy hash untuk mengurangi timing leak
         hashCashierPin(pin, "0123456789abcdef0123456789abcdef", outletId);
-        recordCashierLoginFailure(rl.key, rl.count);
+        recordCashierLoginFailure(rl);
         return fail(401, "Cabang atau PIN kasir salah");
       }
 
@@ -4024,38 +4279,37 @@ function doPost(e) {
 
       const cachedVer = cache.get("OUTLET_VER_" + outletId);
       const cachedNextDeadlineRaw = cache.get("NEXT_DEADLINE_" + outletId);
-      const cachedStatusRaw = cache.get("OUTLET_STAT_" + outletId);
+      const cachedRowRaw = cache.get("OUTLET_ROW_" + outletId);
 
-      // Fast path: 0 Google Sheets reads jika versi sama, belum melewati deadline terdekat, dan status outlet belum habis
-      if (sinceVersion && cachedVer && sinceVersion === cachedVer && cachedNextDeadlineRaw !== null && cachedStatusRaw) {
+      // Fast path: 0 Google Sheets reads selama versi sama & belum lewat deadline terdekat.
+      // Status outlet dihitung real-time dari baris konfigurasi mentah di memori (TTL 6 jam, auto-invalidate saat berubah).
+      if (sinceVersion && cachedVer && sinceVersion === cachedVer && cachedNextDeadlineRaw !== null && cachedRowRaw) {
         const nextDeadlineMs = Number(cachedNextDeadlineRaw) || 0;
-        let cachedOutletStatus = null;
+        let cachedOutletRow = null;
         try {
-          cachedOutletStatus = JSON.parse(cachedStatusRaw);
+          cachedOutletRow = JSON.parse(cachedRowRaw);
         } catch (e) {
-          cachedOutletStatus = null;
+          cachedOutletRow = null;
         }
-        const statusStillFresh =
-          cachedOutletStatus &&
-          (!cachedOutletStatus.session_open_until || parseIsoMs(cachedOutletStatus.session_open_until) > nowMs);
-        if (statusStillFresh && (nextDeadlineMs === 0 || nowMs < nextDeadlineMs)) {
+        if (cachedOutletRow && (nextDeadlineMs === 0 || nowMs < nextDeadlineMs)) {
           return ok({
             unchanged: true,
             version: cachedVer,
             server_time: nowIso,
-            outlet_status: cachedOutletStatus,
+            outlet_status: formatOutletStatusOut(cachedOutletRow, nowMs),
           });
         }
       }
 
-      // Full path: baca pesanan cabang dalam 24 jam terakhir / aktif + lazy expiration
+      // Full path: baca konfigurasi outlet sekali + pesanan cabang dalam 24 jam terakhir / aktif + lazy expiration
+      const outletRows = readOutletOpsSafe(ss);
       let txRows = readRows(ss, "Transactions");
       const cutoffMs = nowMs - 86400000;
       let needsLazyExpire = false;
       for (let i = 0; i < txRows.length; i++) {
         const r = txRows[i];
         if (String(r.type || "IN") !== "IN") continue;
-        if (resolveOutletId(r.branch) !== outletId) continue;
+        if (resolveOutletId(r.branch, outletRows) !== outletId) continue;
         if (deriveOrderLifecycleStatus(r) === "pending_confirmation") {
           const dlMs = parseIsoMs(r.confirm_deadline);
           if (dlMs > 0 && nowMs > dlMs) {
@@ -4067,14 +4321,13 @@ function doPost(e) {
 
       if (needsLazyExpire) {
         const expResult = withLock(function () {
-          return expirePendingOrdersForOutletInLock(ss, outletId, nowMs);
+          return expirePendingOrdersForOutletInLock(ss, outletId, nowMs, outletRows);
         });
         if (expResult && Array.isArray(expResult.rows)) {
           txRows = expResult.rows;
         }
       }
 
-      const outletRows = readOutletOpsSafe(ss);
       const outletRow = outletRows.find(function (r) {
         return String(r.outlet_id || "").trim().toLowerCase() === outletId;
       });
@@ -4116,8 +4369,12 @@ function doPost(e) {
         cache.put("OUTLET_VER_" + outletId, currentVer, OUTLET_VERSION_TTL_SEC);
       }
       cache.put("NEXT_DEADLINE_" + outletId, String(nearestDeadlineMs), OUTLET_VERSION_TTL_SEC);
-      if (outletStatus) {
-        cache.put("OUTLET_STAT_" + outletId, JSON.stringify(outletStatus), PUBLIC_OUTLETS_CACHE_TTL_SEC);
+      if (outletRow) {
+        cache.put(
+          "OUTLET_ROW_" + outletId,
+          JSON.stringify(serializeOutletRowForCache(outletRow)),
+          OUTLET_VERSION_TTL_SEC
+        );
       }
 
       return ok({
@@ -4255,6 +4512,11 @@ function doPost(e) {
         return fail(401, "Diperlukan sesi member atau kontak pemesan untuk memperpanjang waktu tunggu");
       }
 
+      const extendContactKey = (memberSess && memberSess.email) || contactEmail || contactPhone || "anon";
+      if (!checkAndIncrementExtendWaitRateLimit(orderId, extendContactKey)) {
+        return fail(429, "Terlalu banyak percobaan perpanjangan. Coba lagi nanti.");
+      }
+
       return withLock(function () {
         const rows = readRows(ss, "Transactions");
         const idx = rows.findIndex(function (r) {
@@ -4273,7 +4535,8 @@ function doPost(e) {
           (contactEmail && String(row.user_email || "").toLowerCase() === contactEmail) ||
           (contactPhone && normalizePhone(row.user_phone) === contactPhone);
         if (!memberOwns && !contactOwns) {
-          return fail(403, "Anda tidak memiliki akses untuk memperpanjang pesanan ini");
+          // Respons generik 404 agar tidak menjadi oracle penebakan ID pesanan & kontak pelanggan
+          return fail(404, "Pesanan tidak ditemukan");
         }
 
         const extCount = Math.max(0, Number(row.confirm_extended_count) || 0);
@@ -4307,11 +4570,18 @@ function doPost(e) {
           });
         }
 
-        // Jika sebelumnya sempat terkena lazy-expire (stok sudah dikembalikan), re-deduct stok dengan aman
+        // Jika sebelumnya sempat terkena lazy-expire (stok & voucher sudah dikembalikan), validasi & potong ulang secara atomik
         if (toBool(row.stock_restored, false)) {
-          const rededuct = deductTransactionResources(ss, row);
+          const rededuct = deductTransactionResources(ss, row, memberSess);
           if (!rededuct.ok) {
-            return fail(409, rededuct.error || "Stok tidak mencukupi untuk memperpanjang pesanan");
+            const errCode = rededuct.error_code || "REDEDUCT_FAILED";
+            return jsonResponse({
+              ok: false,
+              code: 409,
+              error_code: errCode,
+              error: rededuct.error || "Stok atau voucher tidak mencukupi untuk memperpanjang pesanan",
+              meta: { error_code: errCode, reason: rededuct.reason || "" },
+            });
           }
         }
 
@@ -4771,58 +5041,61 @@ function doPost(e) {
           }
         }
 
-        // Validasi operasional cabang: bila cabang tujuan terdaftar di OutletOps, wajib berstatus "open"
+        // Validasi operasional cabang: saat OutletOps memiliki data cabang, cabang tujuan wajib valid & berstatus "open"
         const nowCheckMs = Date.now();
         const outletOpsRows = readRows(ss, "OutletOps");
         const targetOutletId = branch ? resolveOutletId(branch, outletOpsRows) : "";
-        if (targetOutletId && outletOpsRows.length > 0) {
-          const matchedOutlet = outletOpsRows.find(function (r) {
-            return String(r.outlet_id || "").trim().toLowerCase() === targetOutletId;
-          });
-          if (matchedOutlet) {
-            const effStatus = computeOutletEffectiveStatus(matchedOutlet, nowCheckMs);
-            if (effStatus !== "open") {
-              const openOutlets = outletOpsRows
-                .map(function (r) {
-                  return formatOutletStatusOut(r, nowCheckMs);
-                })
-                .filter(function (o) {
-                  return o.effective_status === "open";
-                })
-                .map(function (o) {
-                  return {
-                    outlet_id: o.outlet_id,
-                    name: o.name,
-                    open_time: o.open_time,
-                    close_time: o.close_time,
-                    session_open_until: o.session_open_until,
-                  };
-                });
-              const holidayReason = effStatus === "holiday" ? String(matchedOutlet.holiday_reason || "") : "";
-              const msg =
-                effStatus === "holiday"
-                  ? "Cabang sedang libur: " + (holidayReason || "Tutup sementara")
-                  : effStatus === "preparing"
-                    ? "Cabang sedang persiapan buka. Tunggu konfirmasi kasir atau pilih cabang lain yang sudah buka."
-                    : "Cabang sedang tutup saat ini.";
-              return jsonResponse({
-                ok: false,
-                code: 409,
+        if (outletOpsRows.length > 0) {
+          const matchedOutlet = targetOutletId
+            ? outletOpsRows.find(function (r) {
+                return String(r.outlet_id || "").trim().toLowerCase() === targetOutletId;
+              })
+            : null;
+          if (!targetOutletId || !matchedOutlet) {
+            return fail(400, "Cabang tujuan wajib dipilih dan valid");
+          }
+          const effStatus = computeOutletEffectiveStatus(matchedOutlet, nowCheckMs);
+          if (effStatus !== "open") {
+            const openOutlets = outletOpsRows
+              .map(function (r) {
+                return formatOutletStatusOut(r, nowCheckMs);
+              })
+              .filter(function (o) {
+                return o.effective_status === "open";
+              })
+              .map(function (o) {
+                return {
+                  outlet_id: o.outlet_id,
+                  name: o.name,
+                  open_time: o.open_time,
+                  close_time: o.close_time,
+                  session_open_until: o.session_open_until,
+                };
+              });
+            const holidayReason = effStatus === "holiday" ? String(matchedOutlet.holiday_reason || "") : "";
+            const msg =
+              effStatus === "holiday"
+                ? "Cabang sedang libur: " + (holidayReason || "Tutup sementara")
+                : effStatus === "preparing"
+                  ? "Cabang sedang persiapan buka. Tunggu konfirmasi kasir atau pilih cabang lain yang sudah buka."
+                  : "Cabang sedang tutup saat ini.";
+            return jsonResponse({
+              ok: false,
+              code: 409,
+              error_code: "OUTLET_NOT_OPEN",
+              error: msg,
+              outlet_id: targetOutletId,
+              outlet_status: effStatus,
+              holiday_reason: holidayReason,
+              open_outlets: openOutlets,
+              meta: {
                 error_code: "OUTLET_NOT_OPEN",
-                error: msg,
                 outlet_id: targetOutletId,
                 outlet_status: effStatus,
                 holiday_reason: holidayReason,
                 open_outlets: openOutlets,
-                meta: {
-                  error_code: "OUTLET_NOT_OPEN",
-                  outlet_id: targetOutletId,
-                  outlet_status: effStatus,
-                  holiday_reason: holidayReason,
-                  open_outlets: openOutlets,
-                },
-              });
-            }
+              },
+            });
           }
         }
 
@@ -5048,8 +5321,12 @@ function doPost(e) {
       const normalizedContact = contactEmail || contactPhone;
       if (!normalizedContact) return fail(404, "Pesanan tidak ditemukan");
 
-      if (!checkAndIncrementLookupRateLimit(normalizedContact, id)) {
+      const failRl = checkLookupFailureRateLimit(normalizedContact, id);
+      if (failRl.blocked) {
         return fail(429, "Terlalu banyak percobaan. Coba lagi nanti.");
+      }
+      if (!checkLookupPollRateLimit(normalizedContact, id)) {
+        return fail(429, "Terlalu banyak permintaan pelacakan. Coba lagi dalam 1 menit.");
       }
 
       const rows = readRows(ss, "Transactions");
@@ -5060,7 +5337,10 @@ function doPost(e) {
         const phoneMatch = contactPhone && normalizePhone(t.user_phone) === contactPhone;
         return Boolean(emailMatch || phoneMatch);
       });
-      if (!found) return fail(404, "Pesanan tidak ditemukan");
+      if (!found) {
+        recordLookupFailure(failRl);
+        return fail(404, "Pesanan tidak ditemukan");
+      }
 
       const formatted = formatTransactionOut(found);
       return ok({
@@ -5077,6 +5357,15 @@ function doPost(e) {
           user_name: formatted.user_name,
           branch: formatted.branch,
           category: formatted.category,
+          order_status: formatted.order_status,
+          confirm_deadline: formatted.confirm_deadline,
+          confirm_extended_count: formatted.confirm_extended_count,
+          confirmed_at: formatted.confirmed_at,
+          cooking_at: formatted.cooking_at,
+          ready_at: formatted.ready_at,
+          completed_at: formatted.completed_at,
+          cancelled_at: formatted.cancelled_at,
+          cancel_reason: formatted.cancel_reason,
         },
       });
     }
@@ -5408,7 +5697,7 @@ function doPost(e) {
           }
 
           writeAllRows(ss, "Transactions", rows);
-          const txOutletId = resolveOutletId(rows[idx].branch);
+          const txOutletId = resolveOutletId(rows[idx].branch, readOutletOpsSafe(ss));
           if (txOutletId) {
             bumpOutletOrdersVersion(txOutletId);
           }
@@ -5430,11 +5719,16 @@ function doPost(e) {
           const rows = readRows(ss, "Transactions");
           const idx = rows.findIndex(function (r) { return String(r.id) === id; });
           if (idx < 0) return fail(404, "Transaksi tidak ditemukan");
-          if (String(rows[idx].status || "Proses") === "Proses") {
-            restoreTransactionResources(ss, rows[idx]);
+          const removedRow = rows[idx];
+          if (String(removedRow.status || "Proses") === "Proses") {
+            restoreTransactionResources(ss, removedRow);
           }
           rows.splice(idx, 1);
           writeAllRows(ss, "Transactions", rows);
+          const removedOutletId = resolveOutletId(removedRow.branch, readOutletOpsSafe(ss));
+          if (removedOutletId) {
+            bumpOutletOrdersVersion(removedOutletId);
+          }
           appendAudit(ss, adminSess.email, "DELETE", "Transactions:" + id, "SUCCESS", id);
           return ok({});
         });
@@ -5778,6 +6072,12 @@ function doPost(e) {
           });
           if (idx < 0) return fail(404, "PIN kasir tidak ditemukan");
           const prevOutlet = String(rows[idx].outlet_id || "").trim().toLowerCase();
+          if (rawPin && hasDuplicateActiveCashierPin(rows, outletId, rawPin, existingPinId)) {
+            return fail(409, "PIN sudah digunakan oleh staf lain di cabang ini");
+          }
+          if (!rawPin && prevOutlet !== outletId) {
+            return fail(400, "Masukkan PIN baru saat memindahkan staf ke cabang lain");
+          }
           rows[idx].outlet_id = outletId;
           rows[idx].staff_name = staffName;
           if (body.is_active !== undefined) {
@@ -5787,8 +6087,6 @@ function doPost(e) {
             const nextSalt = randomHex(16);
             rows[idx].pin_salt = nextSalt;
             rows[idx].pin_hash = hashCashierPin(rawPin, nextSalt, outletId);
-          } else if (prevOutlet !== outletId) {
-            return fail(400, "Masukkan PIN baru saat memindahkan staf ke cabang lain");
           }
           rows[idx].updated_at = nowIso;
           writeAllRows(ss, "CashierPins", rows);
@@ -5799,6 +6097,9 @@ function doPost(e) {
           return ok({ item: sanitizeCashierPin(rows[idx]) });
         }
 
+        if (hasDuplicateActiveCashierPin(rows, outletId, rawPin, "")) {
+          return fail(409, "PIN sudah digunakan oleh staf lain di cabang ini");
+        }
         const salt = randomHex(16);
         const pinHash = hashCashierPin(rawPin, salt, outletId);
         const isActive = body.is_active !== undefined ? toBool(body.is_active, true) : true;
@@ -5846,6 +6147,10 @@ function doPost(e) {
           if (body.pin !== undefined && String(body.pin || "").trim() !== "") {
             const newPin = String(body.pin).trim();
             if (!/^\d{4,6}$/.test(newPin)) return fail(400, "PIN kasir wajib 4-6 digit angka");
+            if (!getTokenSecret()) return fail(500, "Konfigurasi keamanan server belum lengkap");
+            if (hasDuplicateActiveCashierPin(rows, rows[idx].outlet_id, newPin, pinId)) {
+              return fail(409, "PIN sudah digunakan oleh staf lain di cabang ini");
+            }
             const nextSalt = randomHex(16);
             rows[idx].pin_salt = nextSalt;
             rows[idx].pin_hash = hashCashierPin(newPin, nextSalt, rows[idx].outlet_id);

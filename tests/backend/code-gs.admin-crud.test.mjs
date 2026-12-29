@@ -9,6 +9,7 @@ function bootAdmin() {
     email: "owner@example.test",
     password: "OwnerPass123!",
   });
+  assert.equal(env.callApi("/outlets/colomadu/open", "POST", {}, login.token).code, 200);
   return { env, token: login.token };
 }
 
@@ -214,7 +215,7 @@ describe("Phase 1 Backend — Admin CRUD, Settings, Password & Migration", () =>
     // Create customer order (Proses, stock 10 -> 7)
     const tx = env.callApi("/transactions", "POST", {
       items: [{ code: "0047", qty: 3 }],
-      customer: { name: "Pembeli", phone: "081234561111" },
+      customer: { name: "Pembeli", phone: "081234561111", branch: "LessFille 1 – Colomadu" },
     });
     assert.equal(tx.code, 200);
     assert.equal(env.callApi("/admin/products", "GET", {}, token).items[0].stock, 7);

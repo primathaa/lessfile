@@ -28,6 +28,32 @@ function setupVoucherEnv() {
   );
   assert.equal(p1.ok, true);
 
+  // Open Colomadu outlet & default legacy voucher test orders to valid open branch
+  assert.equal(env.callApi("/outlets/colomadu/open", "POST", {}, login.token).code, 200);
+  const rawCallApi = env.callApi;
+  env.callApi = (endpoint, method = "GET", body = {}, token = "") => {
+    if (
+      endpoint === "/transactions" &&
+      String(method || "GET").toUpperCase() === "POST" &&
+      body &&
+      typeof body === "object" &&
+      body.customer &&
+      typeof body.customer === "object"
+    ) {
+      const b = String(body.customer.branch || "").toLowerCase();
+      const isValid = b.includes("colomadu") || b.includes("kartasura") || b.includes("baturan");
+      if (!isValid) {
+        return rawCallApi(
+          endpoint,
+          method,
+          { ...body, customer: { ...body.customer, branch: "LessFille 1 – Colomadu" } },
+          token
+        );
+      }
+    }
+    return rawCallApi(endpoint, method, body, token);
+  };
+
   return { env, adminToken: login.token };
 }
 

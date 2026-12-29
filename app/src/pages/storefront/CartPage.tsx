@@ -47,6 +47,7 @@ import {
   validateEmail,
 } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
+import { resolveOutletId } from '@/lib/pos-schedule';
 import { useStorefrontData } from '@/lib/storefront-data';
 import type {
   OpenOutletSummary,
@@ -234,13 +235,17 @@ export function CartPage() {
     setCustomerName((prev) => prev || memberUser.name || '');
     setCustomerPhone((prev) => prev || memberUser.phone || '');
     setCustomerEmail(memberUser.email || '');
-    setBranch((prev) => prev || memberUser.branch || '');
+    if (memberUser.branch && resolveOutletId(memberUser.branch)) {
+      setBranch((prev) => prev || memberUser.branch || '');
+    }
     const defaultSaved =
       memberUser.saved_addresses.find((a) => a.is_default) ?? memberUser.saved_addresses[0];
     if (defaultSaved) {
       setSelectedAddressId(defaultSaved.id);
       setDeliveryAddress((prev) => prev || defaultSaved.address || '');
-      if (defaultSaved.branch) setBranch((prev) => prev || defaultSaved.branch);
+      if (defaultSaved.branch && resolveOutletId(defaultSaved.branch)) {
+        setBranch((prev) => prev || defaultSaved.branch);
+      }
       if (defaultSaved.phone) setCustomerPhone((prev) => prev || defaultSaved.phone);
     } else if (memberUser.address) {
       setDeliveryAddress((prev) => prev || memberUser.address);
@@ -326,7 +331,7 @@ export function CartPage() {
     }
 
     const nextErrors: Record<string, string> = {};
-    if (!branch.trim()) {
+    if (!branch.trim() || !resolveOutletId(branch)) {
       nextErrors.branch = t('cart.validationBranch');
     }
     if (customerName.trim().length < 2) {

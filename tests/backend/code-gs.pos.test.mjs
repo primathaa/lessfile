@@ -434,10 +434,12 @@ describe("Tahap 1 POS Backend — OutletOps, Overnight Schedules, Cashier PINs, 
     assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, stockBeforeO2);
 
     // Customer extends expired order2 WITHIN 60s grace period -> revives to pending_confirmation, re-deducts stock, +3m!
+    // Wrong contact must return generic 404 (not 403) so endpoint cannot be used as an orderId/contact oracle
     const wrongContactExt = env.callApi("/orders/" + order2.item.id + "/extend-wait", "POST", {
       contact: "081999999999",
     });
-    assert.equal(wrongContactExt.code, 403);
+    assert.equal(wrongContactExt.code, 404);
+    assert.equal(wrongContactExt.error, "Pesanan tidak ditemukan");
 
     const ext1 = env.callApi("/orders/" + order2.item.id + "/extend-wait", "POST", {
       contact: "081234567003",
@@ -475,5 +477,423 @@ describe("Tahap 1 POS Backend — OutletOps, Overnight Schedules, Cashier PINs, 
     assert.equal(cancelOk.item.status, "Batal");
     assert.equal(cancelOk.item.cancel_reason, "Stok saus habis");
     assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, stockBeforeO2);
+  });
+
+  it("blocks Cashier PIN brute-force across rotating client_id via per-outlet (15/15m) & global (30/1m) limits without resetting global counter on success", () => {
+    const { env } = setupPosEnv();
+    env.sandbox.setupInitialCashierPin("colomadu", "Kasir Colomadu", "246810");
+    env.sandbox.setupInitialCashierPin("kartasura", "Kasir Kartasura", "135790");
+    env.sandbox.setupInitialCashierPin("baturan", "Kasir Baturan", "556677");
+
+    // Rotate random client_id on every attempt on Colomadu -> 15 failures succeed in returning 401, 16th MUST be 429
+    for (let i = 0; i < 15; i++) {
+      const res = env.callApi("/cashier/login", "POST", {
+        outlet_id: "colomadu",
+        pin: "000000",
+        client_id: "attacker-device-" + i,
+      });
+      assert.equal(res.code, 401, `Attempt ${i + 1} should return 401`);
+    }
+    const blockedOutlet = env.callApi("/cashier/login", "POST", {
+      outlet_id: "colomadu",
+      pin: "246810", // even valid PIN is blocked once outlet fail limit is hit
+      client_id: "brand-new-device-999",
+    });
+    assert.equal(blockedOutlet.code, 429);
+
+    // Valid login on Kartasura succeeds, then trigger 14 failures on Kartasura + 1 failure on Baturan -> total global = 30
+    const validKar = env.callApi("/cashier/login", "POST", {
+      outlet_id: "kartasura",
+      pin: "135790",
+      client_id: "legit-kar-1",
+    });
+    assert.equal(validKar.code, 200);
+
+    for (let i = 0; i < 14; i++) {
+      const res = env.callApi("/cashier/login", "POST", {
+        outlet_id: "kartasura",
+        pin: "999999",
+        client_id: "kar-attacker-" + i,
+      });
+      assert.equal(res.code, 401);
+    }
+    // Valid login on Baturan MUST NOT reset global counter (currently 15 + 14 = 29)
+    const validBat = env.callApi("/cashier/login", "POST", {
+      outlet_id: "baturan",
+      pin: "556677",
+      client_id: "legit-bat-1",
+    });
+    assert.equal(validBat.code, 200);
+
+    // 30th global failure on Baturan -> 401, then 31st global attempt on Baturan -> 429!
+    assert.equal(
+      env.callApi("/cashier/login", "POST", {
+        outlet_id: "baturan",
+        pin: "111111",
+        client_id: "bat-attacker-1",
+      }).code,
+      401
+    );
+    const blockedGlobal = env.callApi("/cashier/login", "POST", {
+      outlet_id: "baturan",
+      pin: "556677",
+      client_id: "bat-fresh-client",
+    });
+    assert.equal(blockedGlobal.code, 429);
+  });
+
+  it("re-deducts BOTH stock and voucher quota/redemptions on expired extend-wait, and rejects 409 VOUCHER_NO_LONGER_AVAILABLE without deducting stock if voucher is exhausted", () => {
+    const { env, ownerToken } = setupPosEnv();
+    const ss = env.sandbox.SpreadsheetApp.getActiveSpreadsheet();
+    env.sandbox.setupInitialCashierPin("colomadu", "Kasir Colomadu", "1111");
+    const loginCol = env.callApi("/cashier/login", "POST", { outlet_id: "colomadu", pin: "1111" });
+    assert.equal(env.callApi("/outlets/colomadu/open", "POST", {}, loginCol.token).code, 200);
+
+    // Create single-use global voucher EXTEND5K (max_uses: 1, per_user_limit: 1)
+    const createdVoucher = env.callApi(
+      "/announcements",
+      "POST",
+      {
+        title: "Promo Extend Test",
+        message: "Diskon 5K sekali pakai",
+        category: "voucher",
+        audience: "all",
+        voucher_code: "EXTEND5K",
+        discount_type: "fixed",
+        discount_value: 5000,
+        min_order: 20000,
+        max_uses: 1,
+        per_user_limit: 1,
+        active: true,
+      },
+      ownerToken
+    );
+    assert.equal(createdVoucher.code, 200);
+
+    // Order A uses EXTEND5K -> stock 10 -> 8, voucher used_count=1 (Habis), 1 redemption row
+    const orderA = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 2 }],
+      voucher_code: "EXTEND5K",
+      customer: { name: "Pelanggan A", phone: "081234560001", branch: "LessFille 1 – Colomadu" },
+    });
+    assert.equal(orderA.code, 200);
+    assert.equal(orderA.item.discount_idr, 5000);
+    assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, 8);
+    assert.equal(env.sandbox.readRows(ss, "Vouchers").find((v) => v.code === "EXTEND5K").used_count, 1);
+    assert.equal(env.sandbox.readRows(ss, "VoucherRedemptions").length, 1);
+
+    // Advance 5m15s (within 60s grace) -> trigger lazy expiration via poll
+    env.advanceClockMs(315 * 1000);
+    const pollExp = env.callApi("/cashier/orders/poll", "POST", {}, loginCol.token);
+    assert.equal(pollExp.code, 200);
+    // Stock restored (10), voucher used_count=0 (Aktif), redemptions=0
+    assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, 10);
+    const vAfterExp = env.sandbox.readRows(ss, "Vouchers").find((v) => v.code === "EXTEND5K");
+    assert.equal(vAfterExp.used_count, 0);
+    assert.equal(vAfterExp.status, "Aktif");
+    assert.equal(env.sandbox.readRows(ss, "VoucherRedemptions").length, 0);
+
+    // Case 1: Customer A extends orderA within grace -> re-deducts stock (8), re-increments voucher (1 / Habis), re-writes VoucherRedemptions
+    const extA = env.callApi("/orders/" + orderA.item.id + "/extend-wait", "POST", {
+      contact: "081234560001",
+    });
+    assert.equal(extA.code, 200);
+    assert.equal(extA.item.order_status, "pending_confirmation");
+    assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, 8);
+    const vAfterExt = env.sandbox.readRows(ss, "Vouchers").find((v) => v.code === "EXTEND5K");
+    assert.equal(vAfterExt.used_count, 1);
+    assert.equal(vAfterExt.status, "Habis");
+    const aAfterExt = env.sandbox.readRows(ss, "Announcements").find((a) => a.voucher_code === "EXTEND5K");
+    assert.equal(aAfterExt.used_count, 1);
+    assert.equal(aAfterExt.voucher_status, "Habis");
+    const redemptionsAfterExt = env.sandbox.readRows(ss, "VoucherRedemptions");
+    assert.equal(redemptionsAfterExt.length, 1);
+    assert.equal(redemptionsAfterExt[0].order_id, orderA.item.id);
+
+    // Attempt to reuse EXTEND5K on a new order MUST fail (409) — no voucher duplication!
+    const dupOrder = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      voucher_code: "EXTEND5K",
+      customer: { name: "Pelanggan A", phone: "081234560001", branch: "LessFille 1 – Colomadu" },
+    });
+    assert.equal(dupOrder.code, 409);
+
+    // Cashier confirms extended orderA so it does not auto-expire during Case 2's clock advance
+    assert.equal(
+      env.callApi("/cashier/orders/" + orderA.item.id + "/status", "PUT", { order_status: "confirmed" }, loginCol.token)
+        .code,
+      200
+    );
+
+    // Case 2: New voucher RACE5K (max_uses: 1) -> orderB expires -> orderC grabs RACE5K -> orderB extend-wait MUST fail 409 VOUCHER_NO_LONGER_AVAILABLE with ZERO stock deduction!
+    const createdRace = env.callApi(
+      "/announcements",
+      "POST",
+      {
+        title: "Promo Race Test",
+        message: "Diskon 5K terbatas",
+        category: "voucher",
+        audience: "all",
+        voucher_code: "RACE5K",
+        discount_type: "fixed",
+        discount_value: 5000,
+        min_order: 20000,
+        max_uses: 1,
+        per_user_limit: 1,
+        active: true,
+      },
+      ownerToken
+    );
+    assert.equal(createdRace.code, 200);
+
+    const orderB = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 2 }],
+      voucher_code: "RACE5K",
+      customer: { name: "Pelanggan B", phone: "081234560002", branch: "LessFille 1 – Colomadu" },
+    });
+    assert.equal(orderB.code, 200);
+    assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, 6);
+
+    // Expire orderB -> stock back to 8, RACE5K back to 0/Aktif
+    env.advanceClockMs(315 * 1000);
+    env.callApi("/cashier/orders/poll", "POST", {}, loginCol.token);
+    assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, 8);
+
+    // Pelanggan C claims RACE5K during Pelanggan B's 60s grace window (stock 8 -> 7, RACE5K -> Habis)
+    const orderC = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      voucher_code: "RACE5K",
+      customer: { name: "Pelanggan C", phone: "081234560003", branch: "LessFille 1 – Colomadu" },
+    });
+    assert.equal(orderC.code, 200);
+    assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, 7);
+
+    // Pelanggan B tries to extend orderB -> MUST fail 409 VOUCHER_NO_LONGER_AVAILABLE and leave stock at 7!
+    const extB = env.callApi("/orders/" + orderB.item.id + "/extend-wait", "POST", {
+      contact: "081234560002",
+    });
+    assert.equal(extB.code, 409);
+    assert.equal(extB.error_code, "VOUCHER_NO_LONGER_AVAILABLE");
+    assert.equal(env.callApi("/admin/products", "GET", {}, ownerToken).items[0].stock, 7);
+  });
+
+  it("returns safe POS fields in /transactions/lookup, allows repeated guest polling without 429, and still blocks 10+ failed lookups", () => {
+    const { env, ownerToken } = setupPosEnv();
+    env.sandbox.setupInitialCashierPin("colomadu", "Kasir Colomadu", "1111");
+    const loginCol = env.callApi("/cashier/login", "POST", { outlet_id: "colomadu", pin: "1111" });
+    assert.equal(env.callApi("/outlets/colomadu/open", "POST", {}, loginCol.token).code, 200);
+
+    const order = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      customer: {
+        name: "Tamu Lacak",
+        phone: "081234569876",
+        email: "tamu.lacak@example.test",
+        branch: "LessFille 1 – Colomadu",
+        address: "Jl. Rahasia No. 99 Solo",
+      },
+    });
+    assert.equal(order.code, 200);
+
+    // 15 consecutive valid polls (simulating ~2 minutes of 7s polling) MUST all return 200 with full POS fields & zero PII leaks
+    for (let i = 0; i < 15; i++) {
+      const res = env.callApi("/transactions/lookup", "POST", {
+        id: order.item.id,
+        contact: "081234569876",
+      });
+      assert.equal(res.code, 200, `Valid poll #${i + 1} must not be rate-limited`);
+      assert.equal(res.item.order_status, "pending_confirmation");
+      assert.ok(res.item.confirm_deadline, "confirm_deadline must be returned for guest countdown");
+      assert.equal(res.item.confirm_extended_count, 0);
+      assert.equal(res.item.confirmed_at, "");
+      assert.equal(res.item.cooking_at, "");
+      assert.equal(res.item.ready_at, "");
+      assert.equal(res.item.completed_at, "");
+      assert.equal(res.item.cancelled_at, "");
+      assert.equal(res.item.cancel_reason, "");
+      // Must NEVER leak PII (phone, email, address/description)
+      assert.equal(res.item.user_phone, undefined);
+      assert.equal(res.item.user_email, undefined);
+      assert.equal(res.item.description, undefined);
+      assert.ok(!JSON.stringify(res.item).includes("Jl. Rahasia"));
+    }
+
+    // Confirm order via cashier -> lookup reflects confirmed status & timestamp
+    assert.equal(
+      env.callApi("/cashier/orders/" + order.item.id + "/status", "PUT", { order_status: "confirmed" }, loginCol.token)
+        .code,
+      200
+    );
+    const afterConfirm = env.callApi("/transactions/lookup", "POST", {
+      id: order.item.id,
+      contact: "081234569876",
+    });
+    assert.equal(afterConfirm.code, 200);
+    assert.equal(afterConfirm.item.order_status, "confirmed");
+    assert.ok(afterConfirm.item.confirmed_at);
+
+    // Failed lookups still strictly blocked after 10 failures (429 on 11th)
+    for (let i = 0; i < 10; i++) {
+      const bad = env.callApi("/transactions/lookup", "POST", {
+        id: "TX-SALAH-" + i,
+        contact: "081988887777",
+      });
+      assert.equal(bad.code, 404);
+    }
+    const blocked = env.callApi("/transactions/lookup", "POST", {
+      id: order.item.id,
+      contact: "081988887777",
+    });
+    assert.equal(blocked.code, 429);
+
+    // Suppress unused variable warning check
+    assert.ok(ownerToken);
+  });
+
+  it("enforces valid branch on POST /transactions (400), OTP pre-Users rate limits, extend-wait probing limit, duplicate PIN 409, DELETE version bump, and >20s fast-path POS cache", () => {
+    const { env, ownerToken } = setupPosEnv();
+    env.sandbox.setupInitialCashierPin("colomadu", "Kasir Colomadu", "1111");
+    env.sandbox.setupInitialCashierPin("kartasura", "Kasir Kartasura", "1111"); // Same PIN in DIFFERENT branch is allowed
+
+    // 1. Duplicate active PIN in SAME outlet rejected 409 in POST, PUT, and setupInitialCashierPin
+    assert.throws(
+      () => env.sandbox.setupInitialCashierPin("colomadu", "Kasir Kembar", "1111"),
+      /PIN sudah digunakan/
+    );
+    const dupCreate = env.callApi(
+      "/admin/cashier-pins",
+      "POST",
+      { outlet_id: "colomadu", staff_name: "Staf Baru", pin: "1111" },
+      ownerToken
+    );
+    assert.equal(dupCreate.code, 409);
+
+    const staff2 = env.callApi(
+      "/admin/cashier-pins",
+      "POST",
+      { outlet_id: "colomadu", staff_name: "Staf Dua", pin: "2222" },
+      ownerToken
+    );
+    assert.equal(staff2.code, 200);
+    const dupPut = env.callApi(
+      "/admin/cashier-pins/" + staff2.item.pin_id,
+      "PUT",
+      { pin: "1111" },
+      ownerToken
+    );
+    assert.equal(dupPut.code, 409);
+
+    // 2. POST /transactions rejects empty branch and bogus branch with 400 when OutletOps has branches
+    const emptyBranch = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      customer: { name: "Bypass Attacker", phone: "081234561001", branch: "" },
+    });
+    assert.equal(emptyBranch.code, 400);
+    assert.match(emptyBranch.error, /Cabang tujuan wajib dipilih dan valid/);
+
+    const bogusBranch = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      customer: { name: "Bypass Attacker", phone: "081234561002", branch: "Cabang Fiktif" },
+    });
+    assert.equal(bogusBranch.code, 400);
+
+    // 3. OTP request rate limit enforces global 10/min and per-email 5/5m BEFORE checking Users (anti-enumeration)
+    const sameEmailPayload = {
+      name: "Enum Probe",
+      username: "enumprobe",
+      email: "enum.probe@example.test",
+      password: "Password123!",
+    };
+    for (let i = 0; i < 5; i++) {
+      env.callApi("/auth/user/register/request-otp", "POST", sameEmailPayload);
+    }
+    // 6th call for same email MUST return 429 BEFORE checking Users (even if email/username already exists)
+    const blockedEmailOtpReal = env.callApi("/auth/user/register/request-otp", "POST", sameEmailPayload);
+    assert.equal(blockedEmailOtpReal.code, 429);
+
+    // Trigger global OTP limit (10/min) with distinct emails (already 5 used above, add 5 more -> 11th returns 429 without MailApp)
+    const sentBeforeBurst = env.sentEmails.length;
+    for (let i = 0; i < 5; i++) {
+      const r = env.callApi("/auth/user/register/request-otp", "POST", {
+        name: "Burst " + i,
+        username: "burstuser" + i,
+        email: "burst" + i + "@example.test",
+        password: "Password123!",
+      });
+      assert.equal(r.code, 200);
+    }
+    assert.equal(env.sentEmails.length, sentBeforeBurst + 5);
+    const blockedGlobalOtp = env.callApi("/auth/user/register/request-otp", "POST", {
+      name: "Burst Over",
+      username: "burstover",
+      email: "burst.over@example.test",
+      password: "Password123!",
+    });
+    assert.equal(blockedGlobalOtp.code, 429);
+    assert.equal(env.sentEmails.length, sentBeforeBurst + 5);
+
+    // 4. Extend-wait probing rate limit (10 attempts -> 11th returns 429) & identical 404 for unknown order
+    for (let i = 0; i < 10; i++) {
+      const probe = env.callApi("/orders/TX-FAKE-" + i + "/extend-wait", "POST", {
+        contact: "081900001111",
+      });
+      assert.equal(probe.code, 404);
+      assert.equal(probe.error, "Pesanan tidak ditemukan");
+    }
+    const blockedExtend = env.callApi("/orders/TX-FAKE-99/extend-wait", "POST", {
+      contact: "081900001111",
+    });
+    assert.equal(blockedExtend.code, 429);
+
+    // 5. Fast-path /cashier/orders/poll stays unchanged:true with 0 sheet reads even after >20s (90s),
+    //    computes real-time effective_status transitions from OUTLET_ROW_ cache, and invalidates on DELETE /transactions/:id
+    const loginCol = env.callApi("/cashier/login", "POST", { outlet_id: "colomadu", pin: "1111" });
+    assert.equal(loginCol.code, 200);
+    const opened = env.callApi("/outlets/colomadu/open", "POST", {}, loginCol.token);
+    assert.equal(opened.code, 200);
+
+    const tx = env.callApi("/transactions", "POST", {
+      items: [{ code: "0047", qty: 1 }],
+      customer: { name: "Dina Cache", phone: "081234565555", branch: "LessFille 1 – Colomadu" },
+    });
+    assert.equal(tx.code, 200);
+
+    const p1 = env.callApi("/cashier/orders/poll", "POST", {}, loginCol.token);
+    assert.equal(p1.code, 200);
+    assert.equal(p1.unchanged, false);
+    assert.equal(p1.pending_confirmation.length, 1);
+    assert.equal(p1.outlet_status.effective_status, "open");
+
+    // Advance 90 seconds (well past the old 20s PUBLIC_OUTLETS_CACHE_TTL_SEC, still before 5m confirm_deadline)
+    env.advanceClockMs(90 * 1000);
+    env.setThrowOnRead(true);
+    const p2 = env.callApi("/cashier/orders/poll", "POST", { since_version: p1.version }, loginCol.token);
+    env.setThrowOnRead(false);
+    assert.equal(p2.code, 200);
+    assert.equal(p2.unchanged, true, "Fast-path must remain unchanged:true with 0 sheet reads after >20s");
+    assert.equal(p2.outlet_status.effective_status, "open");
+
+    // Admin DELETE /transactions/:id MUST bump outlet polling version so cashier sees order removed immediately
+    const delRes = env.callApi("/transactions/" + tx.item.id, "DELETE", {}, ownerToken);
+    assert.equal(delRes.code, 200);
+    const p3 = env.callApi("/cashier/orders/poll", "POST", { since_version: p1.version }, loginCol.token);
+    assert.equal(p3.code, 200);
+    assert.equal(p3.unchanged, false);
+    assert.notEqual(p3.version, p1.version);
+    assert.equal(p3.pending_confirmation.length, 0);
+
+    // Advance past session_open_until (e.g. +5h45m, still within 6h OUTLET_VERSION_TTL_SEC!) -> fast-path computes effective_status !== "open" in memory with 0 sheet reads!
+    const openUntilMs = Date.parse(opened.outlet.session_open_until);
+    const nowBeforeJump = env.sandbox.Date.now();
+    const jumpMs = Math.max(60 * 1000, openUntilMs - nowBeforeJump + 60 * 1000);
+    if (jumpMs < 20000 * 1000) {
+      env.advanceClockMs(jumpMs);
+      env.setThrowOnRead(true);
+      const p4 = env.callApi("/cashier/orders/poll", "POST", { since_version: p3.version }, loginCol.token);
+      env.setThrowOnRead(false);
+      assert.equal(p4.code, 200);
+      assert.equal(p4.unchanged, true);
+      assert.notEqual(p4.outlet_status.effective_status, "open");
+    }
   });
 });

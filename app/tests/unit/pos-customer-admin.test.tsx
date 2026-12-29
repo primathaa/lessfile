@@ -19,6 +19,7 @@ import { StorefrontDataProvider } from '@/lib/storefront-data';
 import { clearSwrCaches } from '@/lib/swr';
 import type { CashierPinItem, PublicOutletStatus, TransactionItem } from '@/lib/types';
 import { CartPage } from '@/pages/storefront/CartPage';
+import { TrackOrderPage } from '@/pages/storefront/TrackOrderPage';
 
 const OUTLET_HOLIDAY: PublicOutletStatus = {
   outlet_id: 'colomadu',
@@ -544,6 +545,137 @@ describe('Tahap 3 POS Customer & Admin Integrations', () => {
 
     await waitFor(() => {
       expect(screen.getAllByRole('button', { name: 'Nonaktif' }).length).toBeGreaterThan(0);
+    });
+  });
+
+  it('guest TrackOrderPage renders live countdown, 1x extend button, and stepper directly from /transactions/lookup POS payload', async () => {
+    const initialDeadline = new Date(Date.now() + 45_000).toISOString();
+    const extendedDeadline = new Date(Date.now() + 180_000).toISOString();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('lessfilemenu.txt')) {
+        return new Response('menu :\n', { status: 200 });
+      }
+      if (url.includes('Chicken%20LessFille%20Solo.txt')) {
+        return new Response('Chicken LessFille Solo\n', { status: 200 });
+      }
+      const raw = typeof init?.body === 'string' ? init.body : '{}';
+      const req = JSON.parse(raw) as { endpoint: string; method: string; body?: Record<string, unknown> };
+
+      if (req.endpoint === '/transactions/lookup' && req.method === 'POST') {
+        // Exact safe lookup payload (POS fields included, no user_phone/user_email/description)
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            code: 200,
+            item: {
+              id: 'TX-GUEST-POS-001',
+              timestamp: '2026-12-29T04:00:00.000Z',
+              status: 'Proses',
+              type: 'IN',
+              amount: 26000,
+              subtotal: 26000,
+              discount_idr: 0,
+              voucher_code: '',
+              items: [
+                {
+                  code: '0047',
+                  name: 'Brown Melt Burger',
+                  variant: 'Regular',
+                  qty: 1,
+                  unit_price: 26000,
+                  upgrade: false,
+                  upgrade_price: 0,
+                  line_total: 26000,
+                },
+              ],
+              user_name: 'Tamu Solo',
+              branch: 'LessFille 1 – Colomadu',
+              category: 'Penjualan Menu',
+              order_status: 'pending_confirmation',
+              confirm_deadline: initialDeadline,
+              confirm_extended_count: 0,
+              confirmed_at: '',
+              cooking_at: '',
+              ready_at: '',
+              completed_at: '',
+              cancelled_at: '',
+              cancel_reason: '',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (req.endpoint === '/orders/TX-GUEST-POS-001/extend-wait' && req.method === 'POST') {
+        expect(req.body?.contact).toBe('081234569999');
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            code: 200,
+            item: {
+              id: 'TX-GUEST-POS-001',
+              timestamp: '2026-12-29T04:00:00.000Z',
+              status: 'Proses',
+              type: 'IN',
+              amount: 26000,
+              subtotal: 26000,
+              discount_idr: 0,
+              voucher_code: '',
+              items: [],
+              user_name: 'Tamu Solo',
+              branch: 'LessFille 1 – Colomadu',
+              category: 'Penjualan Menu',
+              order_status: 'pending_confirmation',
+              confirm_deadline: extendedDeadline,
+              confirm_extended_count: 1,
+              confirmed_at: '',
+              cooking_at: '',
+              ready_at: '',
+              completed_at: '',
+              cancelled_at: '',
+              cancel_reason: '',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      return new Response(JSON.stringify({ ok: true, code: 200, items: [], outlets: [], settings: {} }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/lacak-pesanan?id=TX-GUEST-POS-001&contact=081234569999']}>
+        <ThemeProvider>
+          <I18nProvider>
+            <ToastProvider placement="storefront">
+              <CartProvider>
+                <StorefrontDataProvider>
+                  <TrackOrderPage />
+                </StorefrontDataProvider>
+              </CartProvider>
+            </ToastProvider>
+          </I18nProvider>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    // Guest lookup immediately renders pending confirmation countdown & 1x extend button
+    await waitFor(() => {
+      expect(screen.getAllByText(/Menunggu Konfirmasi Resto/i).length).toBeGreaterThan(0);
+      expect(
+        screen.getByRole('button', { name: /Perpanjang Waktu Tunggu \(\+3 Menit\)/i }),
+      ).toBeTruthy();
+    });
+
+    // Clicking extend passes guest contact to /orders/:id/extend-wait and hides extend button afterward
+    fireEvent.click(screen.getByRole('button', { name: /Perpanjang Waktu Tunggu \(\+3 Menit\)/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /Perpanjang Waktu Tunggu/i })).toBeNull();
     });
   });
 });
